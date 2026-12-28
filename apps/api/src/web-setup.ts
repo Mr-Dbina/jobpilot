@@ -162,5 +162,6 @@ export const seed = (
     })
     .run();
 
+/** Pages that are not open stay loaded but hidden, and may hold the same text. */
 export const seen = (page: Page, text: string | RegExp) =>
-  page.getByText(text).first().waitFor();
+  page.getByText(text).filter({ visible: true }).first().waitFor();
