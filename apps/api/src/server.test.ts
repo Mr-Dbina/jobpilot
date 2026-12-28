@@ -1,7 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { tempDataDir } from './db/test-database.ts';
+
+// Each test starts a Node process, which takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 15_000 });
 
 function runServer(overrides: Record<string, string>) {
   return spawnSync(
@@ -15,7 +19,7 @@ function runServer(overrides: Record<string, string>) {
         API_PORT: '3001',
         API_HOST: '127.0.0.1',
         WEB_ORIGIN: 'http://127.0.0.1:5173',
-        DATA_DIR: 'data',
+        DATA_DIR: tempDataDir(),
         BROWSER_PROFILE_DIR: 'browser-profile',
         CLAUDE_CLI_BIN: 'claude',
         LOG_LEVEL: 'silent',

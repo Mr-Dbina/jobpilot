@@ -1,10 +1,11 @@
 import { buildApp } from './app.ts';
 import { loadEnv } from './config/env.ts';
+import { openDatabase } from './db/client.ts';
 
 try {
   const env = loadEnv(process.env);
   try {
-    await buildApp(env.LOG_LEVEL).listen({
+    await buildApp(env.LOG_LEVEL, openDatabase(env.DATA_DIR)).listen({
       host: env.API_HOST,
       port: env.API_PORT,
     });

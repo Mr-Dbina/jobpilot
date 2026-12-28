@@ -3,14 +3,32 @@ import Fastify from 'fastify';
 import { expect, test } from 'vitest';
 import { buildApp } from './app.ts';
 import { loggerOptions } from './config/logger.ts';
+import { migrate } from './db/migrate.ts';
+import { tempDatabase, tempDataDir } from './db/test-database.ts';
 
-test('GET /health returns the liveness envelope', async () => {
-  const response = await buildApp('silent').inject('/health');
+test('GET /health returns ok when the database is migrated', async () => {
+  const dataDir = tempDataDir();
+  const db = tempDatabase(dataDir);
+  migrate(db, dataDir);
+  const response = await buildApp('silent', db).inject('/health');
   expect(response.statusCode).toBe(200);
   expect(response.json()).toEqual({
     success: true,
     data: { status: 'ok' },
     error: null,
+  });
+});
+
+test('GET /health returns 503 when the database is not migrated', async () => {
+  const response = await buildApp('silent', tempDatabase()).inject('/health');
+  expect(response.statusCode).toBe(503);
+  expect(response.json()).toEqual({
+    success: false,
+    data: null,
+    error: {
+      code: 'DATABASE_UNAVAILABLE',
+      message: 'Database check failed. Run pnpm db:migrate, then see the log.',
+    },
   });
 });
 

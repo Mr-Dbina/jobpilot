@@ -13,7 +13,10 @@
     "typecheck": "tsc -p packages/shared && tsc -p apps/api && tsc -p apps/web",
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:migrate": "pnpm --filter @jobpilot/api db:migrate",
+    "db:rollback": "pnpm --filter @jobpilot/api db:rollback",
+    "db:backup": "pnpm --filter @jobpilot/api db:backup"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
