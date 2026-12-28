@@ -1,0 +1,467 @@
+# JobPilot PH — Project Blueprint (v0.3)
+
+> Compact local-first blueprint: **Global Header → PRD → TRD → App Flow & Design → Backend Schema → Implementation Plan.**
+> Optimized for low file size with zero redundant prose; all IDs cross-reference directly.
+
+---
+
+## G. Global Header
+
+### G.1 Project Info
+| Field | Value |
+|---|---|
+| Product | **JobPilot PH** (Local Browser Job-Finder Agent) |
+| Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
+| Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
+| Version / Date | `0.3` · `2026-12-28` |
+| Status | Decisions recorded (Doc 5.4); Phase 1 (Foundation) built |
+| Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
+| Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
+
+### G.2 Assumptions & Constraints Register
+| ID | Type | Item | Doc |
+|---|---|---|---|
+| A1 | Constraint | Stack delegated to recommendation: **Option B** (Split SPA + Node/Fastify + SQLite + Drizzle + Playwright + Claude Code CLI). | All |
+| A2 | Constraint | Monochrome grayscale palette sampled from `image_88cc13.jpg`; dark-first primary, light alternative (supersedes earlier cerulean draft). | Doc 1, 3 |
+| A3 | Assumption | Local web dashboard controlling visible local Chromium via Playwright (not CLI-only). | Doc 1 |
+| A4 | Assumption | Mandatory human-in-the-loop (HITL) pause before clicking any final Submit button. | Doc 1, 2 |
+| A5 | Assumption | v1 tracks **4 portals** (SW/AI 520h internships & junior roles). Agent automation: **Kalibrr** enabled; **Indeed PH** and **JobStreet** held (decided, `OQ-1`); **LinkedIn** manual-add only. See TRD 3.3. | Doc 1 |
+| A6 | Assumption | Manual interview tracking in v1; Gmail/Calendar OAuth booking deferred to `FEAT-2`. | Doc 1 |
+| A7 | Assumption | Persistent Chromium profile for 1-time manual login; zero portal passwords stored; pause on CAPTCHA/2FA. | Doc 1, 2 |
+| A8 | Assumption | Default caps: `max_jobs=10` (`20`, also the maximum, in `search_only`), `max_steps_per_job=25`, `action_delay=2000–6000ms`. | Doc 1, 2 |
+| A9 | Constraint | Single-user local-only (`127.0.0.1`); no multi-user auth, roles, cloud hosting, or billing. | All |
+| A10 | Assumption | SQLite (WAL, `better-sqlite3` + Drizzle) instead of PostgreSQL for zero-setup persistence. | Doc 2, 4 |
+| A11 | Constraint | `image_88cc13.jpg` is pure grayscale; WCAG 2.1 AA contrast verified for all tokens. | Doc 3 |
+| A12 | Assumption | `TBL-6: app_settings` stores runtime caps, theme, and notification prefs separate from `candidate_profile`. | Doc 4 |
+| A13 | Constraint | Per-boot random `X-Local-Token` + `Host`/`Origin` guard prevents CSRF/DNS rebinding without user login. | Doc 2 |
+| A14 | Constraint | Claude reads untrusted pages, so it runs with no tools, no MCP servers and no user customizations; it only returns one JSON action per call (TRD 3.1, 3.2). | Doc 2 |
+| A15 | Constraint | Missing job data (salary, deadline, eligibility, skills) is stored empty, never guessed. | Doc 1, 4 |
+
+### G.3 Glossary
+- **Goal Run:** Agent execution triggered by a plain-English goal prompt.
+- **HITL:** Human-in-the-Loop mandatory pause before any final application submission.
+- **Approval Nonce:** Single-use UUID issued only by `API-23` required by `BrowserManager.submitApproved()`, the only code path that opens the write gate and clicks a submit control.
+- **Persistent Browser Profile:** Local Chromium user-data directory (`browser-profile/`) preserving manual portal logins.
+- **Loop Break:** Auto-pause after 3 consecutive identical `(action, page URL, element role + name)` tuples (refs change per snapshot, so they are not compared).
+- **Accessibility Snapshot:** Compact Playwright ARIA tree sent to Claude Code instead of raw HTML (~85% fewer tokens; unverified estimate).
+- **Write Gate:** Network rule in the agent's browser context that aborts every non-`GET`/`HEAD`/`OPTIONS` request unless it is allowlisted or covered by an approval nonce.
+- **Search-only Run:** Goal run that returns up to 20 openings with direct links and never opens an application form.
+
+---
+
+## DOC 1: Product Requirements Document (PRD)
+
+### 1. Overview & Scope
+- **Summary:** Local-first web dashboard + headed Chromium agent powered by Claude Code to discover, filter, deduplicate, pre-fill, and track SW/AI internship (520h OJT) and entry-level jobs across PH portals.
+- **Target User:** Christian Nickhos A. Divina (BS Computer Science, Divine Word College of Legazpi; high tech comfort).
+- **In Scope (v1):** PDF CV upload/parser (`Christian Nickhos A. Divina CV.pdf`), Q&A snippets, persistent Chromium login profile, natural-language goal runner with live SSE logs, search-only mode (≤ 20 openings with direct links), URL dedupe, HITL review queue + screenshot, CAPTCHA/2FA pause + Web Notification, tracker CRUD + interview logging, LinkedIn manual add, CSV export (P1).
+- **Out of Scope (v1):** Unattended auto-submit, any LinkedIn automation, remaining 14 portals (`FEAT-1`), CAPTCHA solvers, Gmail/Calendar OAuth (`FEAT-2`), multi-user auth, cloud hosting.
+- **Stack Rejected:** Next.js full-stack (awkward Playwright/SSE lifecycle), Python FastAPI (unnecessary 2nd language), Laravel/BaaS/Static (poor fit for local browser worker).
+
+### 2. Objectives & Priorities
+| ID | Objective | Target |
+|---|---|---|
+| OBJ-1 | Prep speed (goal start → ready-to-review form) | < 3 min / job |
+| OBJ-2 | Duplicate submissions (normalized URL, no time limit, matches `IDX-2`) | 0 duplicates |
+| OBJ-3 | Unattended submissions | 0 |
+| OBJ-4 | Step/job cap overruns | 0 |
+
+**Priorities:** (1) Safety & reliability → (2) Speed to usable v1 (Kalibrr first) → (3) Extensibility (portal adapters).
+
+### 3. User Stories & Requirements
+| ID | Pri | Story / Core Acceptance Criteria | FR / NFR |
+|---|---|---|---|
+| US-1 | P0 | Upload PDF CV (≤ 5 MB, `%PDF-`), parse into editable fields, manage reusable Q&A snippets (e.g., 520h OJT, remote/Legazpi). | FR-1, FR-2 |
+| US-2 | P0 | Launch visible Chromium with persistent profile to sign in once per portal; zero stored passwords. | FR-3 |
+| US-3 | P0 | Enter goal, pick mode (`search_only` or `prepare`) and one or more enabled portals (held portals and LinkedIn cannot be selected), set caps, stream live SSE steps, Pause/Resume/Stop ≤ 3s. Single-job fail won't crash run. | FR-4, FR-5, FR-6 |
+| US-4 | P0 | Normalize job URLs (strip tracking params) and skip existing `Needs review`/`Applied`/`Interview`/`Offer`/`Rejected`/`Skipped` roles. Existing `Found`/`Draft` rows are reused, not duplicated. | FR-7 |
+| US-5 | P0 | Pre-fill form, attach CV (or queue it for approval, TRD 3.2), capture PNG + field manifest, park the job at `needs_review` in its own tab while the run continues with the next job, then 1-click **Approve & Submit** or **Skip**. | FR-8, FR-9 |
+| US-6 | P0 | Detect Cloudflare/reCAPTCHA/hCaptcha/2FA/login wall → pause (`waiting_for_user`), Web Notification + Resume. | FR-10 |
+| US-7 | P0 | Searchable/filterable tracker table; edit status (`Applied → Interview → Offer/Rejected`), interview date/link, notes, manual add (the only path for LinkedIn; the app never fetches the pasted URL). | FR-11 |
+| US-8 | P1 | Export filtered/full tracker as RFC 4180 UTF-8 CSV (formula-injection safe). | FR-12 |
+| US-9 | P0 | `search_only` run returns ≤ 20 deduplicated openings with direct link, salary, deadline, eligibility and required_skills; missing values stay empty; nothing is filled or submitted. | FR-13 |
+
+**NFRs:** `NFR-1` API < 150ms p95, SSE < 500ms · `NFR-2` `127.0.0.1` only, PDF magic bytes, 5 MB max · `NFR-3` SQLite persist per step, isolated job errors · `NFR-4` 2,000+ apps / 50k steps < 50ms · `NFR-5` WCAG 2.1 AA · `NFR-6` Node 24+, Chromium, 360–1440px · `NFR-7` Local-only `data/` & `browser-profile/` · `NFR-8` TS strict, ESLint/Prettier, Vitest ≥ 75% core.
+
+**Success Metric (North Star):** ≥ 8 verified, human-reviewed applications per hour of active user time.
+
+---
+
+## DOC 2: Technical Requirements Document (TRD)
+
+### 1. Architecture
+Local Modular Monolith bound strictly to `127.0.0.1`. Single Node.js Fastify process hosts REST + SSE + `RunOrchestrator` + `BrowserManager` (Playwright Chromium) + `ClaudeCliAdapter` (isolated `claude -p`, TRD 3.1).
+
+```
+[React + Vite SPA (127.0.0.1:5173)]
+  |-- GET /boot (token), then REST --> [Fastify 5 API (127.0.0.1:3001)]
+  |<-- fetch-stream SSE (same header) -   |-- Drizzle --> [SQLite WAL: data/jobpilot.db]
+                                         |-- FS      --> [data/cv/, data/screenshots/, data/logs/]
+                                         |-- CLI     --> [Claude Code CLI subprocess]
+                                         +-- PW      --> [Playwright Chromium (browser-profile/)]
+```
+- In dev, Vite proxies `/boot`, `/health` and `/api` to `:3001`; in prod, Fastify serves the SPA. The browser therefore only makes same-origin calls and the API sends no CORS headers.
+
+### 2. Project Structure & Conventions
+```
+jobpilot/
+├── apps/web/               # React + Vite + Tailwind UI (SCR-1..SCR-6)
+├── apps/api/src/           # config/ db/ routes/ services/ browser/ portals/
+├── packages/shared/        # Zod schemas, TS types, enums, normalizeJobUrl()
+├── data/                   # Git-ignored: jobpilot.db, cv/, screenshots/, logs/, backups/
+├── browser-profile/        # Git-ignored: Playwright persistent user-data-dir
+├── tests/                  # Integration, security, mock-portal HTML fixtures
+├── docs/BLUEPRINT.md       # This blueprint
+└── .env.example            # API_PORT, API_HOST, WEB_ORIGIN, DATA_DIR, BROWSER_PROFILE_DIR, CLAUDE_CLI_BIN, LOG_LEVEL
+```
+- **Conventions:** `kebab-case.ts` / `PascalCase.tsx` / `snake_case` SQL; `AppError` → `{ success, data, error }`; Pino JSON redacting `cookie`, `x-local-token`, `email`, `phone`; Conventional Commits.
+- **ADRs:** `ADR-1` HITL `approval_nonce` enforced at the network write gate and in `BrowserManager.submitApproved()`, not only in `click()` · `ADR-2` ARIA snapshot instead of raw HTML · `ADR-3` SQLite partial unique index enforces max 1 active run · `ADR-4` Fastify serves built SPA in local prod mode · `ADR-5` Claude CLI is a pure function: snapshot in, one validated JSON action out · `ADR-6` SPA reads the token from `GET /boot`; no native `EventSource`, `<img src>` or download links to `/api`.
+
+### 3. API Endpoint Summary (`http://127.0.0.1:3001`, `/api/v1/*`)
+All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health` and `/boot` need no token but keep the `Host`/`Origin` check. Standard envelope: `{ success: true, data, error: null }`.
+| ID | Method | Path | Purpose |
+|---|---|---|---|
+| — | GET | `/health` | Liveness only in Phase 1; SQLite check added in Phase 2 |
+| API-26 | GET | `/boot` | Returns `{ token }` to the SPA; see Token & stream transport below |
+| API-1..2 | GET/PUT | `/profile` | Read / update singleton candidate profile (`US-1`) |
+| API-3..4 | POST/GET | `/profile/cv` | Upload (`%PDF-`, ≤ 5 MB) & parse / stream active CV (`US-1`) |
+| API-5..8 | CRUD | `/qa-snippets` (`/:id`) | Manage screening Q&A bank (`US-1`) |
+| API-9..10 | GET/PUT | `/settings` | Read / update default caps, delay, theme, notifications |
+| API-11..12 | POST/GET | `/browser/launch` · `/browser/status` | Open persistent Chromium for login (enabled portals only) / check lock & Claude CLI isolation (`US-2`) |
+| API-13..15 | POST/GET | `/runs` · `/runs/:id` | Start run with `mode: 'search_only' | 'prepare'` (max 1 active; rejects held portals and `linkedin` with `400 PORTAL_NOT_AUTOMATED`) / list / detail + steps (`US-3`, `US-9`) |
+| API-16 | GET | `/runs/:id/events` | SSE stream read with `fetch()`; `Last-Event-ID` replays missed `run_steps` (`step`, `run_status`, `needs_review`, `action_needed`, `heartbeat`, `done`) |
+| API-17 | POST | `/runs/:id/control` | `{ action: 'pause' | 'resume' | 'stop' }` (`US-3`, `US-6`) |
+| API-18..22 | CRUD | `/applications` (`/:id`) | Filter (incl. `run_id`, `status=found`)/search/paginate, manual add, detail, update interview/status, delete + unlink PNG |
+| API-23 | POST | `/applications/:id/decision` | `{ action: 'approve_submit' | 'skip' | 'focus_browser' }` — mints/consumes `approval_nonce` (`US-5`); `409 FORM_STALE` if the prepared tab is gone |
+| API-24 | GET | `/applications/:id/screenshot` | Containment-verified PNG stream, shown through a blob URL |
+| API-25 | GET | `/applications/export.csv` | Formula-safe UTF-8 CSV, downloaded through a blob URL (`US-8`) |
+
+**Token & stream transport (`ADR-6`)**
+1. API generates a random 32-byte token per boot and keeps it in memory only.
+2. SPA calls `GET /boot` before rendering and holds the token in a module variable (never `localStorage`, URL or cookie).
+3. `/boot` answers only when `Host` is allowlisted, `Origin` is absent or allowlisted, and `Sec-Fetch-Site` is `same-origin`. It sends `Cache-Control: no-store` and no CORS headers, so another site cannot read it. A hostile process already running as the user is outside this threat model.
+4. Every API call uses one `apiFetch()` helper that adds `X-Local-Token`. On `401` (API restarted) it calls `/boot` once and retries once.
+5. SSE: `apiFetch()` + `response.body` reader. On a drop, reconnect with `Last-Event-ID` = last `run_steps.id`.
+6. PNG, CV and CSV: `apiFetch()` → `blob()` → `URL.createObjectURL()` for `<img>` or `<a download>`, revoked on unmount.
+
+### 3.1 Claude CLI Isolation (`ADR-5`)
+```
+claude -p --model <configured> --tools "" --strict-mcp-config --safe-mode --disable-slash-commands
+       --no-session-persistence --system-prompt <fixed text> --json-schema <3.2> --output-format json
+```
+- **Verified 2026-12-28 on CLI 2.1.358:** `--tools ""` and `--strict-mcp-config` give an empty tool list and no MCP servers. With `--json-schema`, the CLI adds only its internal `StructuredOutput` tool and returns the object in `structured_output`.
+- **Those two flags are not enough.** Tested alone, the CLI still ran the user's global hooks and followed instructions they injected. `--safe-mode` removed that. `--bare` is not usable here: it accepts only API-key auth, not a Claude login.
+- Spawn with `shell: false` so the empty `""` argument survives on Windows. Send the snapshot on stdin, never as an argument. Use an empty working directory. Kill after 60 s. Measured: about 5 s per call with the 3.2 schema and a tiny page. With the 2–6 s delay that is roughly 9 s per step, so `OBJ-1` (< 3 min) holds only up to about 20 steps; real pages are not measured yet.
+- **Startup self-check:** one `stream-json` call must report `mcp_servers: []`, tools limited to `StructuredOutput`, and no hook events. Otherwise `API-12` reports `CLAUDE_NOT_ISOLATED` and runs are refused. Repeat when the CLI version changes.
+
+### 3.2 Agent Action Contract
+Claude returns exactly one action per call. The server re-validates it with the matching Zod schema in `packages/shared`, checks it against run mode and portal, then executes it. Unknown actions or extra fields are rejected.
+```json
+{
+  "type": "object", "required": ["step"], "additionalProperties": false,
+  "$defs": {
+    "ref": { "type": "string", "pattern": "^e[0-9]{1,5}$" },
+    "reason": { "type": "string", "maxLength": 200 },
+    "text": { "type": "string", "maxLength": 1000 }
+  },
+  "properties": { "step": { "oneOf": [
+    { "type": "object", "additionalProperties": false, "required": ["action", "query", "location", "reason"],
+      "properties": { "action": { "const": "search" }, "query": { "type": "string", "maxLength": 120 }, "location": { "type": "string", "maxLength": 80 }, "reason": { "$ref": "#/$defs/reason" } } },
+    { "type": "object", "additionalProperties": false, "required": ["action", "ref", "reason"],
+      "properties": { "action": { "enum": ["navigate", "click", "upload_cv"] }, "ref": { "$ref": "#/$defs/ref" }, "reason": { "$ref": "#/$defs/reason" } } },
+    { "type": "object", "additionalProperties": false, "required": ["action", "ref", "source", "value", "reason"],
+      "properties": { "action": { "const": "fill" }, "ref": { "$ref": "#/$defs/ref" }, "source": { "enum": ["profile", "qa", "text"] }, "value": { "$ref": "#/$defs/text" }, "reason": { "$ref": "#/$defs/reason" } } },
+    { "type": "object", "additionalProperties": false, "required": ["action", "ref", "option", "reason"],
+      "properties": { "action": { "const": "select" }, "ref": { "$ref": "#/$defs/ref" }, "option": { "type": "string", "maxLength": 200 }, "reason": { "$ref": "#/$defs/reason" } } },
+    { "type": "object", "additionalProperties": false, "required": ["action", "ref", "checked", "reason"],
+      "properties": { "action": { "const": "check" }, "ref": { "$ref": "#/$defs/ref" }, "checked": { "type": "boolean" }, "reason": { "$ref": "#/$defs/reason" } } },
+    { "type": "object", "additionalProperties": false, "required": ["action", "company", "job_title", "location", "work_setup", "salary", "deadline_text", "eligibility", "required_skills", "reason"],
+      "properties": { "action": { "const": "extract_job" }, "company": { "$ref": "#/$defs/text" }, "job_title": { "$ref": "#/$defs/text" }, "location": { "$ref": "#/$defs/text" }, "work_setup": { "$ref": "#/$defs/text" }, "salary": { "$ref": "#/$defs/text" }, "deadline_text": { "$ref": "#/$defs/text" }, "eligibility": { "$ref": "#/$defs/text" }, "required_skills": { "type": "array", "maxItems": 30, "items": { "type": "string", "maxLength": 80 } }, "reason": { "$ref": "#/$defs/reason" } } },
+    { "type": "object", "additionalProperties": false, "required": ["action", "reason"],
+      "properties": { "action": { "enum": ["request_review", "skip_job", "ask_user", "finish"] }, "reason": { "$ref": "#/$defs/reason" } } }
+  ] } }
+}
+```
+| Action | Server behaviour | `search_only` |
+|---|---|---|
+| `search` | Portal adapter builds the search URL; the model never supplies a URL | Yes |
+| `navigate` | Opens the `href` of a link `ref` if its host is on the portal allowlist | Yes |
+| `click` | Clicks a `ref`; refused (`submit_blocked`) if it matches the adapter's submit locator | Yes |
+| `extract_job` | Upserts the opening; URL comes from the browser, not the model | Yes |
+| `skip_job`, `ask_user`, `finish` | Skip job / pause as `waiting_for_user` showing `reason` / end run | Yes |
+| `fill` | `value` = profile key (`profile`), snippet id (`qa`) or literal text (`text`); server substitutes the real value; password fields refused | No |
+| `select`, `check`, `upload_cv`, `request_review` | Set control / attach the active CV only / capture PNG + manifest and park at `needs_review` | No |
+
+- **Not available by design:** key presses, arbitrary JS, free-form URLs, new tabs, file paths, submit. `fill` uses `locator.fill()`, which sends no Enter key.
+- **Refs** are issued by `BrowserManager` per snapshot; stale refs are rejected. Whether Playwright's public ARIA snapshot supplies refs itself is **unverified** (check in Phase 4).
+- **No guessing:** `salary`, `deadline_text`, `eligibility` and each skill must appear in the page text (whitespace and case normalized) or are stored empty. Code, not Claude, parses `deadline_text` into a date; relative or ambiguous dates stay empty.
+- **PII:** Claude sees profile key names, not the email or phone values. Both are redacted from `cv_text` before any prompt.
+- **External apply links** leave the portal allowlist, so the job is kept as `found` with its link for manual application.
+
+**Write gate.** `BrowserManager` is always in one of three modes:
+| Mode | Who acts | Network writes (non-`GET`/`HEAD`/`OPTIONS`) |
+|---|---|---|
+| `agent` | Claude actions | Aborted and logged as `submit_blocked`, except the adapter's `safeWrites` (exact host + method + path, e.g. a search query endpoint) |
+| `human` | User only: login, CAPTCHA, focus browser. All agent actions are refused | Allowed |
+| `submit` | `submitApproved()` only, no Claude call. Needs an unused nonce for that application | Only the adapter's `approvedWrites`, only from that tab, for at most 30 s |
+
+- The gate covers `fetch`/XHR and beacons as well as HTML form posts, because single-page portals usually submit with `fetch`. It uses `context.route()` with `serviceWorkers: 'block'`, since service-worker requests bypass routing. WebSocket messages and `GET` requests with side effects are not covered; the submit-locator check is the second barrier.
+- Agent-context requests to loopback or private addresses are aborted (except the test fixture host).
+- **CV upload:** if a portal uploads the file as soon as it is selected, `upload_cv` only queues it. The upload runs inside `submit` mode after approval, so no CV leaves the machine unapproved.
+- **Known limit:** a multi-page form that saves to the server between pages stops at the first save. It is parked at `needs_review` as partial and the user finishes it in the browser. Actual Kalibrr write endpoints are **unverified** until Phase 4.
+
+### 3.3 Portal Policy (terms checked 2026-12-28; not legal advice)
+| Portal | v1 automation | Terms finding | Risk |
+|---|---|---|---|
+| LinkedIn | **None.** Manual add only | User Agreement forbids "bots or other unauthorized automated methods to access the Services" and scraping software. Verified on linkedin.com | Prohibited |
+| JobStreet | **Held** (`OQ-1`) | Terms reported to forbid robots, screen scraping, scripts and bots without written consent, and to say the site is for individual human use. Read through search results only; the page returned `403` to a direct request, so wording is **unverified** | High, similar to LinkedIn |
+| Indeed PH | **Held** (`OQ-1`). Pre-fill must stay off in all cases | "Use of any automation, scripting, or bots to automate the Indeed Apply process outside of Indeed's official vendors and tooling is prohibited." Verified on ph.indeed.com/legal. No explicit clause on automated search was found, but `robots.txt` disallows job pages (`/viewjob`) | Pre-fill: prohibited. Search: unclear |
+| Kalibrr | **Enabled:** search + pre-fill | No jobseeker automation ban found. The Kalibrr Free section reserves the right to act on "automated extraction, scraping", and general terms forbid copying content without permission. `robots.txt` allows job pages. Verified on kalibrr.com/terms | Medium |
+
+- One `PORTAL_POLICY` constant in `packages/shared` drives the UI, API validation and `BrowserManager` host allowlist. Held portals still accept manual adds.
+
+### 4. Security Controls (`SEC-1..SEC-12`)
+- `SEC-1/3` N/A (single local user, no stored portal passwords).
+- `SEC-2/4/7` Loopback `127.0.0.1` bind, `Host`/`Origin` allowlist, per-boot `X-Local-Token` delivered by `GET /boot` (`API-26`). No cookies are set.
+- `SEC-5` Drizzle parameterized SQL only.
+- `SEC-6` React escaping, CSP `default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'`, CSV formula prefix `'`.
+- `SEC-8` Claude CLI isolation (TRD 3.1), fixed action list (TRD 3.2), network write gate + `approval_nonce`, and an `<untrusted_page_data>` delimiter whose closing tag is escaped inside page text. The delimiter alone is not treated as a barrier.
+- `SEC-9` `.gitignore` blocks `data/`, `browser-profile/`, `.env`; strip password inputs/cookies and redact email/phone before Claude; Pino redacts PII.
+- `SEC-10` `%PDF-` magic bytes, 5 MB max, UUID filenames, `path.resolve` containment check.
+- `SEC-11/12` Rate limits (`60/min` runs, `5/min` uploads), step/job caps, 3-repeat loop break, `pnpm audit --audit-level=high`.
+
+### 5. Test Plan (`TEST-1..TEST-26`)
+- `TEST-1..2` CV upload/parse + profile/Q&A CRUD (`US-1`)
+- `TEST-3` Chromium launch + `409 PROFILE_LOCKED` (`US-2`)
+- `TEST-4` Reject spoofed non-PDF (`400`) & > 5 MB (`413`) (`SEC-10`)
+- `TEST-5` SSE streaming + stop ≤ 3s (`US-3`)
+- `TEST-6` `normalizeJobUrl()` & dedupe skip (`US-4`, `FAIL-6`)
+- `TEST-7` Step cap & 3-repeat loop break (`FR-4`, `FAIL-7`)
+- `TEST-8` Prompt-injected submit click blocked without `approval_nonce` (`SEC-8`, `FAIL-1`)
+- `TEST-9..10` Double-click Approve (`409`) & concurrent Start Run (`409`) (`FAIL-5`)
+- `TEST-11` Single-job DOM timeout isolated (`NFR-3`, `FAIL-10`)
+- `TEST-12` CAPTCHA pause & resume without token burn (`US-6`)
+- `TEST-13` CSV RFC 4180 + formula neutralization (`SEC-6`, `FAIL-9`)
+- `TEST-14..15` Block spoofed `Origin`/`Host` (`403`) & path traversal (`FAIL-2`, `FAIL-3`)
+- `TEST-16` Sanitizer strips password inputs/cookies, redacts email/phone, escapes the delimiter (`SEC-8`, `SEC-9`, `FAIL-4`)
+- `TEST-17` Boot recovery flips stale `running`/`paused`/`waiting_for_user` runs to `aborted` and orphaned `needs_review` rows to `draft` (`FAIL-8`)
+- `TEST-18` 2,000-row query < 50ms + denied notification banner (`NFR-4`, `FAIL-12`)
+- `TEST-19` `/boot` refuses cross-site and bad-`Host` requests; SSE, PNG, CV and CSV work with the header; SSE replays after a drop (`SEC-4`, `FAIL-2`)
+- `TEST-20` CLI self-check fails closed when a tool, MCP server or hook appears (`SEC-8`, `FAIL-14`)
+- `TEST-21` Action contract rejects unknown actions, extra fields, stale refs, off-portal links, password fills and form actions in `search_only` (`SEC-8`, `FAIL-13`)
+- `TEST-22` Write gate blocks form `POST`, `fetch`, XHR and beacon without a nonce; nonce is single-use and tab-bound (`SEC-8`, `FAIL-13`)
+- `TEST-23` LinkedIn and held portals: run start gives `400`, manual add works, no request is made (`FAIL-15`)
+- `TEST-24` `search_only` returns ≤ 20 unique openings with links and submits nothing (`US-9`)
+- `TEST-25` Missing or invented salary/deadline/eligibility/skills are stored empty (`US-9`, `A15`)
+- `TEST-26` Rejected form keeps `needs_review` + error PNG; missing tab gives `409 FORM_STALE` (`FAIL-11`)
+
+### 6. Local Setup & Ops (`DEP-1..DEP-4`)
+```bash
+pnpm install && cp .env.example .env && pnpm exec playwright install chromium
+pnpm --filter @jobpilot/api db:migrate && pnpm build && pnpm start
+```
+- `DEP-1` `/health` (liveness only until Phase 2 adds DB `SELECT 1`) · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`).
+
+---
+
+## DOC 3: App Flow & UI/UX Design Brief
+
+### Part A: Screens & Flows
+| ID | Screen | Route | Purpose |
+|---|---|---|---|
+| SCR-1 | Run Console | `/` | Goal prompt + 5 preset chips, mode switch (Search only / Prepare), portal checkboxes (held portals disabled with reason), caps, search results table with direct links, Start/Pause/Stop, live SSE feed, KPI strip |
+| SCR-2 | Review Queue | `/review` | Split master-detail for `needs_review`: full-color PNG viewer, filled fields, **Approve & submit**, Focus browser, Skip |
+| SCR-3 | Applications | `/applications` | Search/filter/sort table, slide-over editor (status, interview date/link, notes, salary, deadline, eligibility, skills), Add manual (incl. LinkedIn), Export CSV |
+| SCR-4 | Profile & CV | `/profile` | PDF dropzone (5 MB), editable parsed fields, Q&A snippet CRUD |
+| SCR-5 | Settings | `/settings` | Persistent Chromium login launcher, default caps, Claude CLI health, Dark/Light toggle |
+| SCR-6 | 404 / Error | `*` | Friendly fallback to `SCR-1` |
+
+- **Flows:** `FLOW-1` First-time CV & Q&A setup → `FLOW-2` Persistent Chromium manual sign-in → `FLOW-3` Goal run → dedupe → pre-fill + screenshot → `SCR-2` Approve/Skip → `Applied` → `FLOW-4` CAPTCHA/2FA pause + Web Notification + `[ACTION]` title → Resume → `FLOW-5` Tracker edits & CSV export · `FLOW-6` Search-only run → openings list → open link or start a `prepare` run.
+- **Navigation:** Fixed left sidebar (`240px` expanded / `64px` collapsed desktop, `64px` rail tablet, left drawer mobile).
+
+### Part B: Monochrome Design Tokens (`image_88cc13.jpg`, WCAG 2.1 AA)
+| Token | Dark (Primary) | Light (Alt) | Usage |
+|---|---|---|---|
+| `--bg` | `#111111` | `#F5F5F5` | Page background |
+| `--surface` | `#1A1A1A` | `#FFFFFF` | Cards, sidebar |
+| `--surface-2` | `#242424` | `#EAEAEA` | Inputs, hover |
+| `--border` / `--border-strong` | `#404040` / `#6B6B6B` | `#C4C4C4` / `#737373` | 1px dividers / 3:1 control borders |
+| `--text` / `--text-muted` | `#F2F2F2` / `#A6A6A6` | `#171717` / `#595959` | Body (≥15:1) / labels (≥6.4:1) |
+| `--accent` / `--accent-text` | `#E5E5E5` / `#111111` | `#262626` / `#FFFFFF` | Primary buttons, active bar (≥13.8:1) |
+| `--success` / `--warning` / `--danger` | `#22C55E` / `#F59E0B` / `#EF4444` | `#15803D` / `#B45309` / `#B91C1C` | Status pills (always paired with icon + text) |
+
+- **Type:** System UI sans (`28/20/16/14/12px`) + monospace (`12.5px`) for SSE logs/URLs.
+- **Layout:** `4px` spacing scale, `8px` card radius, `1px` borders over shadows, max-width `1280px` (`720px` forms), `150ms`/`240ms` transitions honoring `prefers-reduced-motion`. Tested at `360, 390, 768, 1024, 1440px`.
+
+---
+
+## DOC 4: Backend Schema (SQLite WAL + Drizzle)
+
+```sql
+-- TBL-1: candidate_profile (singleton)
+CREATE TABLE candidate_profile (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  full_name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '', skills_json TEXT NOT NULL DEFAULT '[]',
+  links_json TEXT NOT NULL DEFAULT '[]',
+  target_hours INTEGER NULL CHECK (target_hours IS NULL OR target_hours > 0),
+  preferred_setup TEXT NOT NULL DEFAULT '',
+  cv_file_name TEXT NULL, cv_stored_name TEXT NULL, cv_text TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- TBL-2: qa_snippets
+CREATE TABLE qa_snippets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id INTEGER NOT NULL DEFAULT 1,
+  question_pattern TEXT NOT NULL CHECK (length(trim(question_pattern)) > 0),
+  answer_text TEXT NOT NULL CHECK (length(trim(answer_text)) > 0),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  FOREIGN KEY (profile_id) REFERENCES candidate_profile(id) ON DELETE CASCADE
+);
+
+-- TBL-3: agent_runs
+CREATE TABLE agent_runs (
+  id TEXT PRIMARY KEY,
+  goal_prompt TEXT NOT NULL CHECK (length(trim(goal_prompt)) > 0),
+  portals_json TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'prepare' CHECK (mode IN ('search_only','prepare')),
+  status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','waiting_for_user','paused','completed','aborted','failed')),
+  max_jobs INTEGER NOT NULL CHECK (max_jobs BETWEEN 1 AND 25),
+  max_steps_per_job INTEGER NOT NULL CHECK (max_steps_per_job BETWEEN 5 AND 50),
+  jobs_found_count INTEGER NOT NULL DEFAULT 0 CHECK (jobs_found_count >= 0),
+  jobs_applied_count INTEGER NOT NULL DEFAULT 0 CHECK (jobs_applied_count >= 0),
+  jobs_skipped_count INTEGER NOT NULL DEFAULT 0 CHECK (jobs_skipped_count >= 0),
+  jobs_failed_count INTEGER NOT NULL DEFAULT 0 CHECK (jobs_failed_count >= 0),
+  pause_reason TEXT NULL,
+  started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ended_at TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  CHECK (mode <> 'search_only' OR max_jobs <= 20)
+);
+
+-- TBL-5: applications (approval_nonce NEVER serialized to client)
+CREATE TABLE applications (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NULL,
+  portal TEXT NOT NULL CHECK (portal IN ('indeed_ph','kalibrr','jobstreet','linkedin')),
+  external_url TEXT NOT NULL, normalized_url TEXT NOT NULL,
+  company TEXT NOT NULL, job_title TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '', work_setup TEXT NOT NULL DEFAULT '',
+  salary TEXT NOT NULL DEFAULT '', eligibility TEXT NOT NULL DEFAULT '',
+  deadline TEXT NULL, -- YYYY-MM-DD, NULL when not stated
+  required_skills_json TEXT NOT NULL DEFAULT '[]', -- API field: required_skills
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('found','draft','needs_review','applied','interview','offer','rejected','skipped','failed')),
+  is_manual INTEGER NOT NULL DEFAULT 0 CHECK (is_manual IN (0, 1)),
+  filled_fields_json TEXT NOT NULL DEFAULT '[]',
+  review_screenshot_name TEXT NULL,
+  approval_nonce TEXT NULL, approved_at TEXT NULL,
+  interview_at TEXT NULL, interview_link TEXT NULL,
+  notes TEXT NOT NULL DEFAULT '', applied_at TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  CHECK (portal <> 'linkedin' OR is_manual = 1),
+  FOREIGN KEY (run_id) REFERENCES agent_runs(id) ON DELETE SET NULL
+);
+
+-- TBL-4: run_steps
+CREATE TABLE run_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL, application_id TEXT NULL,
+  step_number INTEGER NOT NULL CHECK (step_number >= 1),
+  action_type TEXT NOT NULL CHECK (action_type IN ('navigate','search','click','fill','select','check','upload_cv','extract_job','skip_job','ask_user','finish','duplicate_skip','needs_review','submit_approved','submit_blocked','captcha_detected','login_required','error','system')),
+  target_url TEXT NULL, detail_text TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok','warn','error')),
+  screenshot_name TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  FOREIGN KEY (run_id) REFERENCES agent_runs(id) ON DELETE CASCADE,
+  FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE SET NULL
+);
+
+-- TBL-6: app_settings (singleton)
+CREATE TABLE app_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  default_max_jobs INTEGER NOT NULL DEFAULT 10 CHECK (default_max_jobs BETWEEN 1 AND 25),
+  default_max_steps_per_job INTEGER NOT NULL DEFAULT 25 CHECK (default_max_steps_per_job BETWEEN 5 AND 50),
+  action_delay_min_ms INTEGER NOT NULL DEFAULT 2000 CHECK (action_delay_min_ms >= 1000),
+  action_delay_max_ms INTEGER NOT NULL DEFAULT 6000 CHECK (action_delay_max_ms >= action_delay_min_ms),
+  theme TEXT NOT NULL DEFAULT 'dark' CHECK (theme IN ('dark','light')),
+  notifications_enabled INTEGER NOT NULL DEFAULT 1 CHECK (notifications_enabled IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- Indexes (IDX-1..IDX-6)
+CREATE INDEX idx_qa_snippets_profile_id ON qa_snippets(profile_id);
+CREATE UNIQUE INDEX uq_applications_norm_url_active ON applications(normalized_url) WHERE status != 'failed';
+CREATE UNIQUE INDEX uq_agent_runs_single_active ON agent_runs((1)) WHERE status IN ('running','waiting_for_user','paused');
+CREATE INDEX idx_applications_status_updated ON applications(status, updated_at DESC);
+CREATE INDEX idx_applications_portal_company_title ON applications(portal, lower(company), lower(job_title));
+CREATE INDEX idx_run_steps_run_id_id ON run_steps(run_id, id ASC);
+```
+- **Migrations:** `MIG-1` (`TBL-1,2,6,IDX-1`) → `MIG-2` (`TBL-3,IDX-3`) → `MIG-3` (`TBL-5,IDX-2,4,5`) → `MIG-4` (`TBL-4,IDX-6`) → `MIG-5` (`INSERT OR IGNORE` singletons `id=1`). Each paired with `.down.sql`.
+- **Changes to Doc 1:** Replaced draft cerulean hexes with monochrome grayscale (`A11`); added `TBL-6` (`A12`); expanded API to `API-1..26`; added `mode`, `found` and the opening fields (`US-9`). A later run that sees a `found` row refreshes it and moves its `run_id` to that run. The `request_review` action is logged as `needs_review`.
+
+---
+
+## DOC 5: Implementation Plan & Failure Review
+
+### 1. Phases
+| # | Phase | Delivers | Gate |
+|---|---|---|---|
+| 1 | Foundation | pnpm monorepo, `env.ts`, Pino, `/health`, ESLint/Vitest | Starts, lint & sample test pass |
+| 2 | Database | SQLite WAL, Drizzle `TBL-1..6`, `MIG-1..5` (+ down), seeds | Up/down/up + constraint tests |
+| 3 | Local Guard, Profile & Browser | `X-Local-Token`, `API-1..12`, `API-26`, PDF parser, persistent Chromium | `TEST-1..4`, `14..15`, `19` (`/boot` part) pass |
+| 4 | Agent Loop & HITL | `API-13..17`, `API-23..24`, Kalibrr adapter + local fixture portal, sanitizer, isolated Claude CLI, action contract, write gate, `search_only` then `prepare`, SSE, `approval_nonce` | `TEST-5..12`, `16..17`, `19..22`, `24..26` pass (`19` except CSV) |
+| 5 | Tracker & Export | `API-18..22`, `API-25` formula-safe CSV | `TEST-13`, `18`, `19` (CSV part), `23` pass |
+| 6 | Frontend | `tokens.css`, `CMP-1..9`, `SCR-1..6`, dark/light, responsive | All 6 flows E2E (360/1440px) |
+| 7 | Security Hardening | Audit `SEC-4..12`, CSP, path checks, `pnpm audit` | 0 Critical/High open |
+| 8 | Testing & Polish | All `TEST-1..26`, ≥75% cov, <50ms 2k-row query, cleanup | `NFR-1..8` and all tests pass |
+| 9 | Local Release | CI workflow, `db:backup` + restore, live Kalibrr `search_only` run | Smoke test + 1 approved submit on the fixture portal; a real submit only when the user wants that job |
+
+**Order and cuts for January 8, 2027 (approved 2026-12-28).** Phase numbers stay; the build order changes to reach a demo early.
+| Step | By | Build | Demo result |
+|---|---|---|---|
+| 1 | Dec 30 | Phase 1 + 2 | Migrations and `/health` pass |
+| 2 | Jan 1 | Phase 3 without automatic CV field parsing | Token guard, profile form, CV upload, visible Chromium |
+| 3 | Jan 3 | Phase 4a: CLI isolation, action contract, write gate, `search_only` on the fixture portal, then Kalibrr | Openings saved with links |
+| 4 | Jan 4 | Phase 6a: `SCR-1` and `SCR-3`, dark theme, `API-18..21` | **First portfolio demo** |
+| 5 | Jan 6 | Phase 4b + `SCR-2`: `prepare`, review queue, approve on the fixture portal | Full human-approval demo |
+| 6 | Jan 8 | Phase 7 subset (`TEST-8`, `14..16`, `19..23`), README, recorded demo | Release candidate |
+
+Deferred past January 8: Indeed PH and JobStreet adapters, CSV export, CV auto-parsing, light theme, sidebar collapse and tablet polish, 2,000-row benchmark, backup/restore, CI. Not cuttable: write gate, CLI isolation, token guard, approval flow.
+
+**Phase 4a note: test the write gate against Kalibrr search first.** The gate blocks every non-`GET`/`HEAD`/`OPTIONS` request, and Kalibrr may load search results with such a request (unverified), which would leave the results empty. Before building the rest of Phase 4a, open a Kalibrr search with the gate on and record what it blocks. Kalibrr `safeWrites` starts empty; every entry (exact host + method + path) needs the user's approval before it is added.
+
+### 2. Failure Register (`FAIL-1..FAIL-15`, mitigations planned; tests not written yet)
+| ID | Sev | Failure | Prevention | Test |
+|---|---|---|---|---|
+| FAIL-1 | **Critical** | Prompt injection clicks Submit | No tools for Claude, fixed action list, write gate + `approval_nonce` (`ADR-1`, `ADR-5`, `SEC-8`) | `TEST-8`, `21`, `22` |
+| FAIL-2 | **Critical** | Cross-origin CSRF / DNS rebinding | `127.0.0.1` bind, `Host`/`Origin`, `X-Local-Token`, same-origin `/boot` (`SEC-4`, `SEC-7`) | `TEST-14`, `19` |
+| FAIL-3 | **Critical** | Path traversal / spoofed PDF | `%PDF-` bytes, 5 MB max, UUID name, `path.resolve` check (`SEC-10`) | `TEST-4`, `15` |
+| FAIL-4 | **Critical** | Secret/cookie/PII leak | `.gitignore`, password/cookie DOM strip, Pino redaction (`SEC-9`) | `TEST-16` |
+| FAIL-5 | **High** | Double-click submit / 2 runs | Atomic `UPDATE ... WHERE status='needs_review'` + `IDX-3` | `TEST-9`, `10` |
+| FAIL-6 | **High** | Tracking params defeat dedupe | `normalizeJobUrl()` + `IDX-2` + `IDX-5` | `TEST-6` |
+| FAIL-7 | **High** | Runaway DOM loop burns quota | Step/job caps + 3-repeat loop breaker | `TEST-7` |
+| FAIL-8 | **High** | Crash orphans lock / `running` row | Startup reconciliation flips all stale active runs to `aborted` and orphaned `needs_review` rows to `draft` | `TEST-17` |
+| FAIL-9 | **High** | CSV formula injection | Prefix `= + - @ \t \r` with `'` + RFC 4180 quoting | `TEST-13` |
+| FAIL-10 | Medium | Single job DOM timeout | Per-job `try/catch` marks `failed`, continues | `TEST-11` |
+| FAIL-11 | Medium | Manual edit breaks validation | Keeps `needs_review` + error PNG (`502`) | `TEST-26` |
+| FAIL-12 | Low | Denied notification hides pause | Amber banner + `[ACTION]` title prefix | `TEST-18` |
+| FAIL-13 | **Critical** | Submit without `click()` (Enter key, page JS, `fetch`) | No key/JS actions; write gate on all non-`GET` requests (`SEC-8`) | `TEST-21`, `22` |
+| FAIL-14 | **High** | Claude CLI inherits user hooks, plugins or `CLAUDE.md` | `--safe-mode` + startup self-check, fail closed (`ADR-5`) | `TEST-20` |
+| FAIL-15 | **High** | Portal bans or restricts the account for automation | `PORTAL_POLICY`: LinkedIn manual, Indeed/JobStreet held, low caps and delays (TRD 3.3) | `TEST-23` |
+
+### 3. Post-v1 Feature Log
+- `FEAT-1` Remaining 14 portal adapters (Bossjob, Foundit, Jora, WWR, Remote OK, Himalayas, Wellfound, Remotive, Upwork, Fiverr, Mynimo, Jobs180, FastJobs, CSC).
+- `FEAT-2` Optional Gmail/Calendar OAuth interview scheduling.
+- `FEAT-3` Job-specific CV tailoring suggestions.
+
+### 4. Decisions (2026-12-28; no open questions)
+- `OQ-1` **Decided:** Indeed PH and JobStreet stay held. Manual add only; Indeed pre-fill stays off in all cases.
+- `OQ-2` **Decided:** Node.js 24 replaces Node.js 20, which reached end of life in April 2026.
+- `OQ-3` **Decided:** the January 8, 2027 order and cuts (section 1) are approved.
