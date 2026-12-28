@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   agentStepSchema,
+  formAnswersSchema,
   normalizeJobUrl,
   PORTAL_POLICY,
-  type AgentStep,
   type ClaudeStatus,
+  type FormAnswers,
   type StartRun,
 } from '@jobpilot/shared';
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
@@ -25,21 +25,22 @@ import {
 } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
 import type { PortalAdapter } from '../portals/adapter.ts';
+import { savedAnswers, type FormReview } from './form-review.ts';
 import { groundOpening } from './job-fields.ts';
+import type { Run, RunEvent, RunLog, StepLog } from './run-log.ts';
 
 export type Claude = {
   status: () => Promise<ClaudeStatus>;
   checkIsolation: () => Promise<ClaudeStatus>;
-  nextStep: (prompt: string, signal?: AbortSignal) => Promise<unknown>;
+  nextStep: (
+    prompt: string,
+    signal?: AbortSignal,
+    question?: ClaudeQuestion,
+  ) => Promise<unknown>;
 };
+/** step: what to do next. form: which saved answer goes in which field. */
+export type ClaudeQuestion = 'step' | 'form';
 export type ActionDelay = (ms: number, signal: AbortSignal) => Promise<unknown>;
-export type RunEvent =
-  | { event: 'step'; data: typeof runSteps.$inferSelect }
-  | { event: 'run_status' | 'action_needed' | 'done'; data: Run };
-
-export type Run = typeof agentRuns.$inferSelect;
-type StepLog = Pick<typeof runSteps.$inferInsert, 'actionType' | 'detailText'> &
-  Partial<typeof runSteps.$inferInsert>;
 
 const activeStatuses = ['running', 'waiting_for_user', 'paused'] as const;
 const repeatLimit = 3;
@@ -47,6 +48,7 @@ const submitWords = /\b(submit|apply|send)\b/i;
 
 type ActiveRun = {
   id: string;
+  mode: Run['mode'];
   adapter: PortalAdapter;
   status: Run['status'];
   /** Ends the run. */
@@ -55,7 +57,6 @@ type ActiveRun = {
   think: AbortController;
   wake: () => void;
   finished: Promise<void>;
-  stepNumber: number;
   handledJobs: string[];
   recentSteps: string[];
   blocked: Set<string>;
@@ -72,17 +73,19 @@ export class RunOrchestrator {
   #browser: BrowserManager;
   #claude: Claude;
   #adapter: PortalAdapter | undefined;
+  #forms: FormReview;
+  #runLog: RunLog;
   #log: FastifyBaseLogger;
   #delay: ActionDelay;
   #active: ActiveRun | undefined;
-  /** Emits a RunEvent under the run's id. */
-  events = new EventEmitter().setMaxListeners(0);
 
   constructor(
     db: Db,
     browser: BrowserManager,
     claude: Claude,
     adapter: PortalAdapter | undefined,
+    forms: FormReview,
+    runLog: RunLog,
     log: FastifyBaseLogger,
     delay: ActionDelay = (ms, signal) => sleep(ms, undefined, { signal }),
   ) {
@@ -90,6 +93,8 @@ export class RunOrchestrator {
     this.#browser = browser;
     this.#claude = claude;
     this.#adapter = adapter;
+    this.#forms = forms;
+    this.#runLog = runLog;
     this.#log = log;
     this.#delay = delay;
   }
@@ -106,6 +111,7 @@ export class RunOrchestrator {
         })
         .where(inArray(agentRuns.status, activeStatuses))
         .run();
+      this.#forms.recover();
     } catch (error) {
       // GET /health tells the user to migrate the database.
       this.#log.error(error, 'Run recovery failed');
@@ -171,20 +177,24 @@ export class RunOrchestrator {
         goalPrompt: input.goal_prompt,
         portalsJson: JSON.stringify([...new Set(input.portals)]),
         mode: input.mode,
-        maxJobs: input.max_jobs,
+        maxJobs:
+          input.max_jobs ??
+          (input.mode === 'prepare'
+            ? Math.min(settings.defaultMaxJobs, 20)
+            : 20),
         maxStepsPerJob:
           input.max_steps_per_job ?? settings.defaultMaxStepsPerJob,
       })
       .run();
     const run: ActiveRun = {
       id,
+      mode: input.mode,
       adapter,
       status: 'running',
       stop: new AbortController(),
       think: new AbortController(),
       wake: () => undefined,
       finished: Promise.resolve(),
-      stepNumber: 0,
       handledJobs: [],
       recentSteps: [],
       blocked: new Set(),
@@ -335,7 +345,12 @@ export class RunOrchestrator {
         }
       }
       if (saved >= maxJobs) {
-        return ['completed', `Saved ${saved} openings.`];
+        return [
+          'completed',
+          run.mode === 'prepare'
+            ? `Prepared ${saved} applications for your review.`
+            : `Saved ${saved} openings.`,
+        ];
       }
       if (stepsSinceSave >= maxStepsPerJob) {
         return [
@@ -352,17 +367,7 @@ export class RunOrchestrator {
       try {
         const wall = await wait(detectWall(page));
         if (wall) {
-          const reason =
-            wall === 'login_required'
-              ? 'The portal asks you to sign in.'
-              : 'The portal asks for a human check.';
-          this.#logStep(run, {
-            actionType: wall,
-            detailText: reason,
-            targetUrl: page.url(),
-            status: 'warn',
-          });
-          this.#hold(run, 'waiting_for_user', reason);
+          this.#waitAtWall(run, wall, page.url());
           continue;
         }
         if (!adapter.isJobUrl(page.url())) listUrl = page.url();
@@ -370,9 +375,8 @@ export class RunOrchestrator {
         stepsSinceSave += 1;
         const view = await wait(readPage(page, privateValues));
         const prompt = buildPrompt(run, view, goalPrompt, saved, maxJobs);
-        const step = await wait(this.#askClaude(run, prompt));
-        const { actionDelayMinMs: min, actionDelayMaxMs: max } = settings;
-        await wait(this.#delay(min + Math.random() * (max - min), signal));
+        const { step } = await wait(this.#askForStep(run, prompt));
+        await wait(this.#pace(settings, signal));
         if (signal.aborted) continue;
 
         const element = 'ref' in step ? view.elements.get(step.ref) : undefined;
@@ -454,12 +458,26 @@ export class RunOrchestrator {
               .filter(Boolean)
               .join(', ');
             const applicationId = this.#saveOpening(run, page.url(), opening);
-            if (applicationId) {
-              saved += 1;
-              stepsSinceSave = 0;
-              log({ applicationId, detailText: `Saved: ${label}` });
-            } else {
+            if (!applicationId) {
               refuse(`Already saved: ${label}`, 'duplicate_skip');
+            } else {
+              log({ applicationId, detailText: `Saved: ${label}` });
+              const result =
+                run.mode === 'prepare'
+                  ? await this.#prepare(
+                      run,
+                      applicationId,
+                      { url: page.url(), label },
+                      { privateValues, settings, signal, wait },
+                    )
+                  : 'ready';
+              await wait(page.bringToFront());
+              // The user signs in first. Then this job is opened again.
+              if (result === 'wall') break;
+              if (result === 'ready') {
+                saved += 1;
+                stepsSinceSave = 0;
+              }
             }
             run.handledJobs.push(label);
             await open(listUrl);
@@ -497,28 +515,126 @@ export class RunOrchestrator {
     }
   }
 
+  #waitAtWall(
+    run: ActiveRun,
+    wall: 'login_required' | 'captcha_detected',
+    targetUrl: string,
+  ) {
+    const reason =
+      wall === 'login_required'
+        ? 'The portal asks you to sign in.'
+        : 'The portal asks for a human check.';
+    this.#logStep(run, {
+      actionType: wall,
+      detailText: reason,
+      targetUrl,
+      status: 'warn',
+    });
+    this.#hold(run, 'waiting_for_user', reason);
+  }
+
+  #pace(
+    { actionDelayMinMs: min, actionDelayMaxMs: max }: Settings,
+    signal: AbortSignal,
+  ) {
+    return this.#delay(min + Math.random() * (max - min), signal);
+  }
+
+  /**
+   * Fills in the form of one job and leaves it in its own tab for review.
+   * A problem with one form never ends the run (FAIL-10).
+   */
+  async #prepare(
+    run: ActiveRun,
+    id: string,
+    { url, label }: { url: string; label: string },
+    { privateValues, settings, signal, wait }: PrepareTools,
+  ): Promise<'ready' | 'wall' | 'failed'> {
+    const work = this.#forms.exclusive(id, async () => {
+      const page = await this.#forms.open(id, url);
+      const wall = await detectWall(page);
+      if (wall) {
+        await this.#forms.release(id);
+        this.#waitAtWall(run, wall, page.url());
+        return 'wall';
+      }
+      const view = await readPage(page, privateValues);
+      const prompt = buildFormPrompt(view, label, savedAnswers(this.#db));
+      const { fields } = await this.#askForAnswers(run, prompt);
+      await this.#pace(settings, signal);
+      signal.throwIfAborted();
+      await this.#forms.fill(id, fields);
+      this.#count(run, 'jobsFoundCount');
+      return 'ready';
+    });
+    try {
+      return await wait(work);
+    } catch (error) {
+      // Closing the tab also ends any work on it that a stop left behind.
+      work.catch(() => undefined);
+      await this.#forms.release(id);
+      // The row stays a draft, so the job is prepared again after a pause.
+      if (run.stop.signal.aborted || signal.aborted) throw error;
+      const hasForm = !(error instanceof AppError && error.code === 'NO_FORM');
+      this.#db
+        .update(applications)
+        .set({ status: hasForm ? 'failed' : 'found' })
+        .where(eq(applications.id, id))
+        .run();
+      if (hasForm) this.#count(run, 'jobsFailedCount');
+      this.#logStep(run, {
+        applicationId: id,
+        actionType: 'error',
+        detailText: `${label}: ${firstLine(error)}`,
+        targetUrl: url,
+        status: 'error',
+      });
+      return 'failed';
+    }
+  }
+
+  #askForStep(run: ActiveRun, prompt: string) {
+    return this.#askClaude(run, prompt, 'step', (answer) =>
+      agentStepSchema.safeParse(answer),
+    );
+  }
+
+  #askForAnswers(run: ActiveRun, prompt: string): Promise<FormAnswers> {
+    return this.#askClaude(run, prompt, 'form', (answer) =>
+      formAnswersSchema.safeParse(answer),
+    );
+  }
+
   /** Asks again once when the answer does not follow the contract. */
-  async #askClaude(run: ActiveRun, prompt: string): Promise<AgentStep> {
+  async #askClaude<T>(
+    run: ActiveRun,
+    prompt: string,
+    question: ClaudeQuestion,
+    check: (answer: unknown) => { success: true; data: T } | { success: false },
+  ): Promise<T> {
     for (const attempt of [1, 2]) {
       const startedAt = Date.now();
       const answer = await this.#claude
-        .nextStep(prompt, run.think.signal)
+        .nextStep(prompt, run.think.signal, question)
         .catch((error: unknown) => {
           if (error instanceof AppError && error.code === 'CLAUDE_INVALID_JSON')
             return undefined;
           throw error;
         });
-      const result = agentStepSchema.safeParse(answer);
+      const result = check(answer);
       this.#log.info(
         { claudeMs: Date.now() - startedAt, attempt, valid: result.success },
         'Claude call',
       );
-      if (result.success) return result.data.step;
+      if (result.success) return result.data;
     }
     throw new Error('Claude did not return a valid action.');
   }
 
-  /** Returns the row's id, or undefined for a duplicate (US-4). */
+  /**
+   * Returns the row's id, or undefined for a duplicate (US-4). A prepare run
+   * keeps the row a draft and counts it once its form is filled.
+   */
   #saveOpening(
     run: ActiveRun,
     url: string,
@@ -535,7 +651,14 @@ export class RunOrchestrator {
         ),
       )
       .get();
-    const values = { ...opening, runId: run.id, externalUrl: url };
+    const isPrepare = run.mode === 'prepare';
+    const status = isPrepare ? 'draft' : 'found';
+    const values = {
+      ...opening,
+      runId: run.id,
+      externalUrl: url,
+      status,
+    } as const;
     if (!existing) {
       const id = randomUUID();
       this.#db
@@ -545,11 +668,27 @@ export class RunOrchestrator {
           id,
           portal: run.adapter.portal,
           normalizedUrl,
-          status: 'found',
         })
         .run();
-      this.#count(run, 'jobsFoundCount');
+      if (!isPrepare) this.#count(run, 'jobsFoundCount');
       return id;
+    }
+    if (isPrepare) {
+      // A job this run already tried stays as it is, except after a pause.
+      const isNew =
+        existing.status === 'draft' ||
+        (existing.status === 'found' && existing.runId !== run.id);
+      if (!isNew) {
+        this.#count(run, 'jobsSkippedCount');
+        return undefined;
+      }
+      const keepsText = existing.isManual || this.#wasEdited(existing);
+      this.#db
+        .update(applications)
+        .set(keepsText ? { runId: run.id, status } : values)
+        .where(eq(applications.id, existing.id))
+        .run();
+      return existing.id;
     }
     // Only an opening from an earlier run is refreshed. Anything the user
     // added or acted on stays as it is.
@@ -583,7 +722,10 @@ export class RunOrchestrator {
     return !step || Date.parse(updatedAt) - Date.parse(step.createdAt) > 1000;
   }
 
-  #count(run: ActiveRun, column: 'jobsFoundCount' | 'jobsSkippedCount') {
+  #count(
+    run: ActiveRun,
+    column: 'jobsFoundCount' | 'jobsSkippedCount' | 'jobsFailedCount',
+  ) {
     this.#db
       .update(agentRuns)
       .set({ [column]: sql`${agentRuns[column]} + 1` })
@@ -593,14 +735,8 @@ export class RunOrchestrator {
   }
 
   #logStep(run: ActiveRun, entry: StepLog) {
-    run.stepNumber += 1;
-    const data = this.#db
-      .insert(runSteps)
-      .values({ ...entry, runId: run.id, stepNumber: run.stepNumber })
-      .returning()
-      .get();
+    const data = this.#runLog.add(run.id, entry);
     run.recentSteps.push(`${data.actionType}: ${data.detailText}`);
-    this.#emit(run, { event: 'step', data });
   }
 
   /** One row per address, because pages retry and send many beacons. */
@@ -619,7 +755,7 @@ export class RunOrchestrator {
   }
 
   #emit(run: ActiveRun, event: RunEvent) {
-    this.events.emit(run.id, event);
+    this.#runLog.emit(run.id, event);
   }
 
   #setStatus(run: ActiveRun, status: Run['status'], reason: string | null) {
@@ -664,9 +800,38 @@ export class RunOrchestrator {
 
 type RunResult = [status: 'completed' | 'aborted' | 'failed', reason: string];
 type Settings = typeof appSettings.$inferSelect;
+type PrepareTools = {
+  privateValues: string[];
+  settings: Settings;
+  signal: AbortSignal;
+  /** Ends early when the user stops the run. */
+  wait: <T>(work: Promise<T>) => Promise<T>;
+};
 
 function isOnPortal(link: string, adapter: PortalAdapter) {
   return new URL(link).origin === adapter.origin;
+}
+
+/** Claude sees the names of the user's answers, never the answers. */
+function buildFormPrompt(
+  view: PageView,
+  label: string,
+  { profile, snippets, cv }: ReturnType<typeof savedAnswers>,
+) {
+  const list = (lines: string[]) => lines.join('\n') || '- none';
+  return `Match the fields of this application form to the user's saved answers.
+
+Profile keys:
+${list(profile.map(([key, name]) => `- ${key}: ${name}`))}
+Q&A ids:
+${list(snippets.map(({ id, questionPattern }) => `- ${id}: ${sanitize(questionPattern)}`))}
+CV file: ${cv ? 'yes' : 'none'}
+
+<untrusted_page_data>
+Job: ${sanitize(label)}
+Current page:
+${view.text}
+</untrusted_page_data>`;
 }
 
 // Job titles and step details come from pages, so they stay inside the
@@ -681,7 +846,13 @@ function buildPrompt(
   const list = (lines: string[]) =>
     lines.map((line) => `- ${sanitize(line)}`).join('\n') || '- none';
   return `Goal: ${goal}
-Saved so far: ${saved} of at most ${maxJobs}.
+${
+  run.mode === 'prepare'
+    ? `Mode: prepare applications. After extract_job, JobPilot opens and fills in the form by itself.
+Applications prepared so far: ${saved} of at most ${maxJobs}.`
+    : `Mode: search only.
+Saved so far: ${saved} of at most ${maxJobs}.`
+}
 Page type: ${run.adapter.isJobUrl(view.url) ? 'one job' : 'not a job page'}
 
 <untrusted_page_data>

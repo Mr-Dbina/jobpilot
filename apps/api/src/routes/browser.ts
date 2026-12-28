@@ -18,7 +18,7 @@ export function browserRoutes(
   browser: BrowserManager,
   claude: Pick<ClaudeCli, 'status'>,
   runs: RunOrchestrator,
-  testPortal: boolean,
+  testPortal: string | undefined,
 ) {
   app.post('/browser/launch', async (request) => {
     const policy = PORTAL_POLICY[launchSchema.parse(request.body).portal];
@@ -40,7 +40,8 @@ export function browserRoutes(
     const page = await browser.open();
     // Not awaited: the window is open, and it shows any loading error itself.
     page
-      .goto(policy.login_url, { waitUntil: 'commit' })
+      // The test portal stands in for the real one, which is never opened then.
+      .goto(testPortal ?? policy.login_url, { waitUntil: 'commit' })
       .catch((error: unknown) =>
         request.log.warn(error, 'Portal page did not load'),
       );
@@ -55,7 +56,7 @@ export function browserRoutes(
         install_command: installCommand,
       },
       claude: await claude.status(),
-      test_portal: testPortal,
+      test_portal: testPortal !== undefined,
     }),
   );
 }

@@ -6,6 +6,7 @@ const paths = {
   pause: 'M5.5 3.5v9M10.5 3.5v9',
   external: 'M6 3H3v10h10v-3M9 3h4v4M13 3 7 9',
   console: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10h3',
+  review: 'M3 2h10v12H3zM5.5 8l2 2 3.5-4',
   table: 'M2 3h12v10H2zM2 6.5h12M6.5 6.5V13',
 };
 export type IconName = keyof typeof paths;

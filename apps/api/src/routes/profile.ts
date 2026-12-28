@@ -4,17 +4,12 @@ import path from 'node:path';
 import { profileSchema, type Profile } from '@jobpilot/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import { containedPath } from '../contained-path.ts';
 import type { Db } from '../db/client.ts';
 import { candidateProfile } from '../db/schema.ts';
 import { AppError, ok } from '../errors.ts';
 
 const maxCvBytes = 5 * 1024 * 1024;
-
-/** The full path of a file directly inside folder, or null if name leaves it. */
-function containedPath(folder: string, name: string) {
-  const file = path.resolve(folder, name);
-  return path.dirname(file) === path.resolve(folder) ? file : null;
-}
 
 /** The browser sends the name URL-encoded, because headers are ASCII only. */
 function readFileName(header: unknown) {

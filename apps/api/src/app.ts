@@ -16,6 +16,8 @@ import { profileRoutes } from './routes/profile.ts';
 import { snippetRoutes } from './routes/qa-snippets.ts';
 import { runRoutes } from './routes/runs.ts';
 import { settingsRoutes } from './routes/settings.ts';
+import { FormReview } from './services/form-review.ts';
+import { RunLog } from './services/run-log.ts';
 import {
   RunOrchestrator,
   type ActionDelay,
@@ -36,13 +38,25 @@ export function buildApp(
   actionDelay?: ActionDelay,
 ) {
   const app = Fastify({ logger: loggerOptions(env.LOG_LEVEL) });
+  const adapter = env.TEST_PORTAL_ORIGIN
+    ? testPortalAdapter(env.TEST_PORTAL_ORIGIN)
+    : undefined;
+  const runLog = new RunLog(db);
+  const forms = new FormReview(
+    db,
+    browser,
+    adapter,
+    env.DATA_DIR,
+    runLog,
+    app.log,
+  );
   const runs = new RunOrchestrator(
     db,
     browser,
     claude,
-    env.TEST_PORTAL_ORIGIN
-      ? testPortalAdapter(env.TEST_PORTAL_ORIGIN)
-      : undefined,
+    adapter,
+    forms,
+    runLog,
     app.log,
     actionDelay,
   );
@@ -107,15 +121,9 @@ export function buildApp(
       profileRoutes(api, db, env.DATA_DIR);
       snippetRoutes(api, db);
       settingsRoutes(api, db);
-      browserRoutes(
-        api,
-        browser,
-        claude,
-        runs,
-        env.TEST_PORTAL_ORIGIN !== undefined,
-      );
-      runRoutes(api, db, runs);
-      applicationRoutes(api, db);
+      browserRoutes(api, browser, claude, runs, env.TEST_PORTAL_ORIGIN);
+      runRoutes(api, db, runs, runLog);
+      applicationRoutes(api, db, forms);
       done();
     },
     { prefix: '/api/v1' },

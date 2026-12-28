@@ -1,160 +1,9 @@
-// The real web app in a headless browser, against the real API and test portal.
-import { randomUUID } from 'node:crypto';
-import { createServer as createNetServer, type AddressInfo } from 'node:net';
-import path from 'node:path';
-import type { ClaudeStatus } from '@jobpilot/shared';
-import { chromium, type Browser, type Page } from 'playwright';
-import { createServer, type ViteDevServer } from 'vite';
-import { afterAll, beforeAll, expect, onTestFinished, test, vi } from 'vitest';
-import { buildApp } from './app.ts';
-import { migrate } from './db/migrate.ts';
+import { expect, test, vi } from 'vitest';
 import { applications } from './db/schema.ts';
-import { tempDatabase, tempDataDir } from './db/test-database.ts';
-import { jobs, startTestPortal } from './portals/test-portal.ts';
-import { testBrowser, testEnv } from './test-app.ts';
+import { first, origin, seed, seen, setUp, startWeb } from './web-setup.ts';
 
 vi.setConfig({ testTimeout: 60_000 });
-
-let apiPort: number;
-let origin: string;
-let vite: ViteDevServer;
-let browser: Browser;
-
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const server = createNetServer().listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as AddressInfo;
-      server.close(() => resolve(port));
-    });
-  });
-
-beforeAll(async () => {
-  apiPort = await freePort();
-  origin = `http://127.0.0.1:${await freePort()}`;
-  // vite.config.ts reads both.
-  vi.stubEnv('API_PORT', String(apiPort));
-  vi.stubEnv('WEB_ORIGIN', origin);
-  vite = await createServer({
-    root: path.resolve(import.meta.dirname, '../../web'),
-    // The proxy logs an error whenever a test stops the API.
-    logLevel: 'silent',
-  });
-  await vite.listen();
-  browser = await chromium.launch();
-});
-afterAll(async () => {
-  await browser?.close();
-  await vite?.close();
-  vi.unstubAllEnvs();
-});
-
-const reason = 'test';
-const first = jobs[0];
-
-/** Saves job 1, then waits for `release` before it ends the run. */
-function scriptedClaude() {
-  let calls = 0;
-  let release = () => undefined as void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  const status = () =>
-    Promise.resolve<ClaudeStatus>({
-      status: 'ok',
-      version: '2.1.358',
-      message: null,
-      isolation: 'isolated',
-    });
-  const nextStep = async (prompt: string) => {
-    calls += 1;
-    const ref = new RegExp(`"${first.title}".*\\[ref=(\\w+)\\]`).exec(prompt);
-    if (calls === 1) {
-      return {
-        step: { action: 'search', query: 'intern', location: '', reason },
-      };
-    }
-    if (calls === 2) {
-      return { step: { action: 'navigate', ref: ref?.[1], reason } };
-    }
-    if (calls === 3) {
-      return {
-        step: {
-          action: 'extract_job',
-          job_title: first.title,
-          company: first.company,
-          location: first.location,
-          work_setup: '',
-          salary: '',
-          deadline_text: '',
-          eligibility: '',
-          required_skills: [],
-          reason,
-        },
-      };
-    }
-    await released;
-    return { step: { action: 'finish', reason } };
-  };
-  return { release, status, checkIsolation: status, nextStep };
-}
-
-async function setUp() {
-  const dataDir = tempDataDir();
-  const db = tempDatabase(dataDir);
-  migrate(db, dataDir);
-  const site = await startTestPortal();
-  onTestFinished(site.close);
-  const claude = scriptedClaude();
-  const env = {
-    ...testEnv(dataDir),
-    API_PORT: apiPort,
-    WEB_ORIGIN: origin,
-    TEST_PORTAL_ORIGIN: site.origin,
-  };
-  const startApi = async () => {
-    const agentBrowser = testBrowser(env.BROWSER_PROFILE_DIR, site.origin);
-    const app = buildApp(env, db, agentBrowser, claude, () =>
-      Promise.resolve(),
-    );
-    onTestFinished(() => app.close());
-    await app.listen({ host: env.API_HOST, port: apiPort });
-    return app;
-  };
-  const app = await startApi();
-
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-  });
-  onTestFinished(() => context.close());
-  const page = await context.newPage();
-  const errors: string[] = [];
-  page.on('console', (message) => {
-    if (['error', 'warning'].includes(message.type())) {
-      errors.push(message.text());
-    }
-  });
-  page.on('pageerror', (error) => errors.push(error.message));
-  return { app, startApi, db, claude, page, errors };
-}
-
-const seed = (
-  db: Awaited<ReturnType<typeof setUp>>['db'],
-  values: Partial<typeof applications.$inferInsert> = {},
-) =>
-  db
-    .insert(applications)
-    .values({
-      id: randomUUID(),
-      portal: 'kalibrr',
-      externalUrl: 'https://jobs.test/1',
-      normalizedUrl: `https://jobs.test/${randomUUID()}`,
-      company: 'Mayon Labs',
-      jobTitle: 'Software Intern',
-      status: 'found',
-      ...values,
-    })
-    .run();
-
-const seen = (page: Page, text: string | RegExp) =>
-  page.getByText(text).first().waitFor();
+startWeb();
 
 test('a run streams, survives a reload, refuses a second start and saves rows', async () => {
   const { page, claude, errors } = await setUp();
@@ -230,7 +79,7 @@ test('an interview date survives a reload, and rows are added and deleted', asyn
   await panel.getByRole('button', { name: 'Save' }).click();
   await seen(page, /Job added\. 2 rows/);
 
-  await page.getByLabel('Search').fill('tala');
+  await page.getByRole('searchbox').fill('tala');
   await seen(page, /1 row match/);
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'AI Intern' }).click();
@@ -277,11 +126,31 @@ test('shows when the API is gone, keeps typed text and comes back', async () => 
 
 test.each([360, 768, 1024, 1440])('fits a width of %i px', async (width) => {
   const { page, db } = await setUp();
-  seed(db, { jobTitle: `Intern ${'x'.repeat(200)}`, status: 'needs_review' });
+  seed(db, {
+    jobTitle: `Intern ${'x'.repeat(200)}`,
+    status: 'needs_review',
+    formTarget: `POST https://jobs.test/${'x'.repeat(200)}`,
+    filledFieldsJson: JSON.stringify([
+      {
+        index: 0,
+        label: 'y'.repeat(200),
+        kind: 'text',
+        value: 'z'.repeat(200),
+        required: true,
+        source: null,
+        flag: 'changed_by_page',
+      },
+    ]),
+  });
   await page.setViewportSize({ width, height: 800 });
-  for (const route of ['/', '/applications']) {
+  const texts = {
+    '/': 'No runs yet.',
+    '/applications': /1 row/,
+    '/review': 'Approve & submit',
+  };
+  for (const [route, text] of Object.entries(texts)) {
     await page.goto(origin + route);
-    await seen(page, route === '/' ? 'No runs yet.' : /1 row/);
+    await seen(page, text);
     const overflow = await page.evaluate(
       'Math.max(document.documentElement.scrollWidth, ...[...document.querySelectorAll("main table, main button")].map((e) => e.getBoundingClientRect().right)) - innerWidth',
     );

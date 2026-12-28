@@ -39,7 +39,7 @@ test('migrate creates the database under DATA_DIR', () => {
   const dataDir = tempDataDir();
   const result = runCli(dataDir, 'migrate');
   expect(result.stderr).toBe('');
-  expect(result.stdout).toContain('Applied: 0005_seed_singletons');
+  expect(result.stdout).toContain('Applied: 0006_review');
   expect(readdirSync(dataDir)).toContain('jobpilot.db');
 });
 
@@ -56,7 +56,7 @@ test('backup saves a manual backup', () => {
 
 test('rollback undoes the given number of migrations', () => {
   expect(runCli(migratedDataDir(), 'rollback', '2').stdout).toBe(
-    'Rolled back: 0005_seed_singletons\nRolled back: 0004_run_steps\n',
+    'Rolled back: 0006_review\nRolled back: 0005_seed_singletons\n',
   );
 });
 

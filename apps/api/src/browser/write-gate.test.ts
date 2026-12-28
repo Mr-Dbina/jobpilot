@@ -2,6 +2,7 @@ import { expect, onTestFinished, test, vi } from 'vitest';
 import { tempDataDir } from '../db/test-database.ts';
 import { startTestPortal } from '../portals/test-portal.ts';
 import { testBrowser } from '../test-app.ts';
+import { hostileSite } from './hostile-site.ts';
 import { detectWall, readPage } from './page-reader.ts';
 import { blockReason } from './write-gate.ts';
 
@@ -20,8 +21,8 @@ test.each([
   ['POST', `${portal}/jobs`, false, 'write'],
   ['HEAD', `${portal}/jobs`, false, 'write'],
   ['OPTIONS', `${portal}/jobs`, false, 'write'],
-])('%s %s (page load: %s) gives %s', (method, url, isPageLoad, expected) => {
-  expect(blockReason(method, url, isPageLoad, portal)).toBe(expected);
+])('%s %s (document: %s) gives %s', (method, url, isDocument, expected) => {
+  expect(blockReason(method, url, isDocument, portal)).toBe(expected);
 });
 
 async function openPortal() {
@@ -124,4 +125,79 @@ test('finds sign-in and human-check pages', async () => {
   expect(await wallAt('/jobs')).toBeNull();
   expect(await wallAt('/login')).toBe('login_required');
   expect(await wallAt('/challenge')).toBe('captcha_detected');
+});
+
+test('no WebSocket leaves, from a page or from a worker', async () => {
+  const site = await hostileSite();
+  const browser = testBrowser(tempDataDir(), site.origin);
+  const page = await browser.openForAgent(site.origin);
+  await page.goto(site.origin);
+  const closed = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        new Worker('/worker.js');
+        const socket = new WebSocket(`ws://${location.host}/from-page`);
+        socket.onclose = () => resolve('closed');
+      }),
+  );
+  expect(closed).toBe('closed');
+  await vi.waitFor(() => expect(site.received).toContain('GET /worker.js'));
+  await page.waitForTimeout(500);
+  expect(site.received.filter((r) => r.startsWith('UPGRADE'))).toEqual([]);
+});
+
+test('a redirect is checked like a first request', async () => {
+  const site = await hostileSite();
+  const other = await hostileSite();
+  const browser = testBrowser(tempDataDir(), site.origin);
+  const blocked: string[] = [];
+  browser.onBlocked = (method, url) => blocked.push(`${method} ${url}`);
+  const page = await browser.openForAgent(site.origin);
+  const to = (link: string) =>
+    `${site.origin}/to?${encodeURIComponent(`302 ${link}`)}`;
+
+  await page.goto(to('/fine'));
+  expect(site.received).toContain('GET /fine');
+
+  // Two hops, and a frame.
+  await page.evaluate(
+    async (link) => {
+      await fetch(link, { mode: 'no-cors' }).catch(() => undefined);
+      const frame = document.createElement('iframe');
+      frame.src = link;
+      document.body.append(frame);
+    },
+    to(to(`${other.origin}/leak`)),
+  );
+  await vi.waitFor(() =>
+    expect(blocked).toEqual(
+      Array<string>(2).fill(`redirected GET ${other.origin}/leak`),
+    ),
+  );
+  await expect(page.goto(to(`${other.origin}/leak`))).rejects.toThrow(
+    'ERR_BLOCKED_BY_CLIENT',
+  );
+  expect(other.received).toEqual([]);
+});
+
+test('a sealed form tab sends nothing, even while the user signs in', async () => {
+  const site = await hostileSite();
+  const browser = testBrowser(tempDataDir(), site.origin);
+  const page = await browser.openFormTab(site.origin);
+  await page.goto(site.origin);
+  browser.seal(page);
+  await browser.open();
+  site.received.length = 0;
+  await page.evaluate(async () => {
+    await fetch('/leak?email=x').catch(() => undefined);
+    new Image().src = '/leak-image';
+    navigator.sendBeacon('/leak-beacon');
+    window.open('/leak-window');
+    document.querySelector('form')!.submit();
+  });
+  await page.waitForTimeout(500);
+  expect(site.received).toEqual([]);
+  expect(browser.blockedCalls(page)).toBe(1);
+  // The form is still there.
+  expect(await page.title()).toBe('Page');
 });

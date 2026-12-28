@@ -10,11 +10,8 @@ import { z } from 'zod';
 import type { Db } from '../db/client.ts';
 import { agentRuns, runSteps } from '../db/schema.ts';
 import { ok } from '../errors.ts';
-import type {
-  Run,
-  RunEvent,
-  RunOrchestrator,
-} from '../services/run-orchestrator.ts';
+import type { Run, RunEvent, RunLog } from '../services/run-log.ts';
+import type { RunOrchestrator } from '../services/run-orchestrator.ts';
 
 const heartbeatMs = 15_000;
 
@@ -44,7 +41,12 @@ const stepView = (step: typeof runSteps.$inferSelect): RunStep => ({
   created_at: step.createdAt,
 });
 
-export function runRoutes(app: FastifyInstance, db: Db, runs: RunOrchestrator) {
+export function runRoutes(
+  app: FastifyInstance,
+  db: Db,
+  runs: RunOrchestrator,
+  runLog: RunLog,
+) {
   const idOf = (params: unknown) => z.object({ id: z.uuid() }).parse(params).id;
   const stepsAfter = (runId: string, stepId = 0) =>
     db
@@ -114,11 +116,11 @@ export function runRoutes(app: FastifyInstance, db: Db, runs: RunOrchestrator) {
     onEvent({ event: 'run_status', data: run });
     if (run.endedAt) return onEvent({ event: 'done', data: run });
 
-    runs.events.on(run.id, onEvent);
+    runLog.events.on(run.id, onEvent);
     const heartbeat = setInterval(() => send('heartbeat', {}), heartbeatMs);
     stream.on('close', () => {
       clearInterval(heartbeat);
-      runs.events.off(run.id, onEvent);
+      runLog.events.off(run.id, onEvent);
     });
   });
 }

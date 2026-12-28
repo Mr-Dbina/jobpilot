@@ -1,3 +1,5 @@
+import type { PortalAnswer } from '../browser/browser-manager.ts';
+
 /** What the agent needs to know about one portal. */
 export type PortalAdapter = {
   portal: 'kalibrr';
@@ -5,6 +7,14 @@ export type PortalAdapter = {
   origin: string;
   searchUrl: (query: string, location: string) => string;
   isJobUrl: (url: string) => boolean;
+  /** The page with the application form of a job. */
+  formUrl: (jobUrl: string) => string;
+  /** CSS selector of that form. */
+  form: string;
+  /** Reads the portal's answer. Anything unclear is not a success. */
+  wasAccepted: (answer: PortalAnswer) => boolean;
+  /** The portal's own words when it refuses, or "". */
+  refusal: (answer: PortalAnswer) => string;
 };
 
 // The database has no portal name for the test portal, so it stands in for
@@ -18,4 +28,13 @@ export const testPortalAdapter = (origin: string): PortalAdapter => ({
     const url = new URL(link);
     return url.origin === origin && /^\/jobs\/\d+$/.test(url.pathname);
   },
+  formUrl: (jobUrl) => `${origin}${new URL(jobUrl).pathname}/apply`,
+  form: 'form#application',
+  wasAccepted: ({ status, location }) =>
+    status === 303 && /\/jobs\/\d+\/applied$/.test(location ?? ''),
+  refusal: ({ body }) =>
+    (/role="alert">([^<]{1,300})</.exec(body)?.[1] ?? '')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&amp;', '&'),
 });

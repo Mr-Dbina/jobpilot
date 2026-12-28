@@ -5,6 +5,7 @@ import { createServer } from 'vite';
 import { loadEnv } from './config/env.ts';
 import { openDatabase } from './db/client.ts';
 import { migrate } from './db/migrate.ts';
+import { seedDemo } from './demo-data.ts';
 import { startTestPortal } from './portals/test-portal.ts';
 
 try {
@@ -24,6 +25,7 @@ try {
   const { DATA_DIR } = loadEnv(process.env);
   const db = openDatabase(DATA_DIR);
   migrate(db, DATA_DIR);
+  seedDemo(db, DATA_DIR);
   db.$client.close();
 
   // Reads the ports from process.env. Started before the API, so a taken port
@@ -34,6 +36,11 @@ try {
   });
   await vite.listen();
   await import('./server.ts');
+  process.once('exit', () =>
+    console.log(
+      `Test portal: ${portal.writes.length} non-GET requests, ${portal.received.length} applications received.`,
+    ),
+  );
   console.log(`Demo: ${web} (test portal data only). Press Ctrl+C to stop.`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

@@ -66,9 +66,10 @@ export const launchSchema = z.strictObject({ portal: portalSchema });
 
 export const startRunSchema = z.strictObject({
   goal_prompt: z.string().trim().min(1).max(1000),
-  mode: z.literal('search_only', 'only search_only is available'),
+  mode: z.enum(['search_only', 'prepare']),
   portals: z.array(portalSchema).min(1).max(4),
-  max_jobs: z.int().min(1).max(20).default(20),
+  /** Defaults to 20 openings, or to the saved setting for applications. */
+  max_jobs: z.int().min(1).max(20).optional(),
   /** Defaults to the saved setting. */
   max_steps_per_job: z.int().min(5).max(50).optional(),
 });
@@ -197,9 +198,43 @@ export type Application = {
   interview_link: string | null;
   notes: string;
   applied_at: string | null;
+  filled_fields: FilledField[];
+  /** "POST https://…", where the approved form is sent. */
+  form_target: string | null;
+  /** Why the last try to fill in or send the form failed. */
+  review_error: string | null;
+  has_screenshot: boolean;
   created_at: string;
   updated_at: string;
 };
+
+export type FieldKind = 'text' | 'choice' | 'check' | 'file' | 'password';
+
+/** Why a field needs the user. */
+export type FieldFlag =
+  'no_answer' | 'does_not_fit' | 'changed_by_page' | 'upload_blocked';
+
+/** One field of a filled application form, as the user reviews it. */
+export type FilledField = {
+  index: number;
+  label: string;
+  kind: FieldKind;
+  value: string;
+  required: boolean;
+  /** Where the answer came from. null: empty, or already on the page. */
+  source: {
+    kind: 'profile' | 'qa' | 'cv' | 'browser';
+    key: string;
+    label: string;
+  } | null;
+  flag: FieldFlag | null;
+};
+
+export const decisionSchema = z.strictObject({
+  /** refill: opens a lost form again and fills in the same answers. */
+  action: z.enum(['approve_submit', 'skip', 'focus_browser', 'refill']),
+});
+export type Decision = z.infer<typeof decisionSchema>['action'];
 
 export type ApplicationPage = { items: Application[]; total: number };
 
@@ -209,8 +244,8 @@ const ref = z.string().regex(/^(f[0-9]{1,5})?e[0-9]{1,5}$/);
 const field = z.string().max(1000);
 
 /**
- * The only actions Claude can ask for (TRD 3.2). Form actions are left out, so
- * a search_only run rejects them as unknown.
+ * The only actions Claude can ask for while it browses (TRD 3.2). None of them
+ * touches a form.
  */
 export const agentStepSchema = z.strictObject({
   step: z.discriminatedUnion('action', [
@@ -240,6 +275,26 @@ export const agentStepSchema = z.strictObject({
   ]),
 });
 export type AgentStep = z.infer<typeof agentStepSchema>['step'];
+
+/**
+ * The only answer Claude can give about an application form. It names a saved
+ * answer for each field and never writes one. There is no action that clicks
+ * or submits.
+ */
+export const formAnswersSchema = z.strictObject({
+  fields: z
+    .array(
+      z.strictObject({
+        ref,
+        source: z.enum(['profile', 'qa', 'cv']),
+        /** A profile key, a Q&A id, or "" for the CV. */
+        key: z.string().max(40),
+      }),
+    )
+    .max(60),
+  reason,
+});
+export type FormAnswers = z.infer<typeof formAnswersSchema>;
 
 const trackingParam =
   /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid|ref|referrer|source|src|trk)$/i;

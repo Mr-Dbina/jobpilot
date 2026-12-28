@@ -411,7 +411,7 @@ test('allows one run at a time', async () => {
   expect(responses.map((r) => r.statusCode).sort()).toEqual([201, 409]);
 });
 
-test('refuses held portals, prepare mode and more than 20 jobs', async () => {
+test('refuses held portals, unknown modes and more than 20 jobs', async () => {
   const setup = await setUp([finish]);
   for (const portal of ['linkedin', 'indeed_ph', 'jobstreet']) {
     const response = await post(setup, runsUrl, {
@@ -421,7 +421,7 @@ test('refuses held portals, prepare mode and more than 20 jobs', async () => {
     expect(response.statusCode).toBe(400);
     expect(response.body).toContain('PORTAL_NOT_AUTOMATED');
   }
-  for (const changes of [{ mode: 'prepare' }, { max_jobs: 21 }]) {
+  for (const changes of [{ mode: 'submit' }, { max_jobs: 21 }]) {
     const response = await post(setup, runsUrl, { ...goal, ...changes });
     expect(response.body).toContain('VALIDATION_ERROR');
   }
@@ -470,6 +470,8 @@ test('a restart ends runs that a crash left active', async () => {
     undefined as never,
     fakeClaude([]),
     undefined,
+    { recover: () => undefined } as never,
+    undefined as never,
     app.log,
   ).recover();
   const response = await app.inject({ url: `${runsUrl}/${id}`, headers });

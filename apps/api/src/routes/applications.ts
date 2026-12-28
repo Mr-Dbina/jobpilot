@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import {
   applicationQuerySchema,
   createApplicationSchema,
+  decisionSchema,
   normalizeJobUrl,
   updateApplicationSchema,
   type Application,
   type ApplicationPage,
+  type FilledField,
 } from '@jobpilot/shared';
 import { and, asc, count, desc, eq, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -13,6 +16,7 @@ import { z } from 'zod';
 import type { Db } from '../db/client.ts';
 import { applications } from '../db/schema.ts';
 import { AppError, ok } from '../errors.ts';
+import type { FormReview } from '../services/form-review.ts';
 
 type Row = typeof applications.$inferSelect;
 
@@ -36,6 +40,10 @@ const view = (row: Row): Application => ({
   interview_link: row.interviewLink,
   notes: row.notes,
   applied_at: row.appliedAt,
+  filled_fields: JSON.parse(row.filledFieldsJson) as FilledField[],
+  form_target: row.formTarget,
+  review_error: row.reviewError,
+  has_screenshot: row.reviewScreenshotName !== null,
   created_at: row.createdAt,
   updated_at: row.updatedAt,
 });
@@ -67,7 +75,11 @@ const orders = {
   job_title: [sql`${applications.jobTitle} collate nocase`],
 };
 
-export function applicationRoutes(app: FastifyInstance, db: Db) {
+export function applicationRoutes(
+  app: FastifyInstance,
+  db: Db,
+  forms: FormReview,
+) {
   const idOf = (params: unknown) => z.object({ id: z.uuid() }).parse(params).id;
 
   function read(id: string) {
@@ -168,10 +180,15 @@ export function applicationRoutes(app: FastifyInstance, db: Db) {
     ok(view(read(idOf(request.params)))),
   );
 
-  app.patch('/applications/:id', (request) => {
+  app.patch('/applications/:id', async (request) => {
     const row = read(idOf(request.params));
     const input = updateApplicationSchema.parse(request.body);
-    if (input.status) refuseDuplicate(row.normalizedUrl, row.id);
+    if (input.status) {
+      forms.refuseBusy(row.id);
+      refuseDuplicate(row.normalizedUrl, row.id);
+      // Decided in the tracker instead, so the filled form is not needed.
+      await forms.release(row.id);
+    }
     const updated = db
       .update(applications)
       .set({
@@ -185,10 +202,33 @@ export function applicationRoutes(app: FastifyInstance, db: Db) {
     return ok(view(updated));
   });
 
-  // Phase 4b adds the first screenshots. Delete the file here from then on.
-  app.delete('/applications/:id', (request) => {
+  app.delete('/applications/:id', async (request) => {
     const row = read(idOf(request.params));
+    forms.refuseBusy(row.id);
+    await forms.release(row.id);
     db.delete(applications).where(eq(applications.id, row.id)).run();
+    forms.deleteScreenshot(row);
     return ok(view(row));
+  });
+
+  app.post('/applications/:id/decision', async (request) => {
+    const { action } = decisionSchema.parse(request.body);
+    return ok(view(await forms.decide(idOf(request.params), action)));
+  });
+
+  app.get('/applications/:id/screenshot', (request, reply) => {
+    const file = forms.screenshotFile(read(idOf(request.params)));
+    if (file) {
+      try {
+        const image = readFileSync(file);
+        return reply
+          .type('image/png')
+          .header('x-content-type-options', 'nosniff')
+          .send(image);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    throw new AppError(404, 'SCREENSHOT_NOT_FOUND', 'No screenshot is stored.');
   });
 }

@@ -12,6 +12,7 @@ const allMigrations = [
   '0003_applications',
   '0004_run_steps',
   '0005_seed_singletons',
+  '0006_review',
 ];
 
 const version = (db: Db) =>
@@ -43,7 +44,7 @@ test('up, down, up gives the same schema and leaves nothing behind', () => {
   const schema = objects(db);
   expect(schema).toHaveLength(12); // 6 tables and 6 indexes
 
-  expect(rollback(db, dataDir, 5)).toEqual(allMigrations.toReversed());
+  expect(rollback(db, dataDir, 6)).toEqual(allMigrations.toReversed());
   expect(objects(db)).toEqual([]);
   expect(version(db)).toBe(0);
 
@@ -60,7 +61,7 @@ test('each down migration undoes exactly its own up migration', () => {
     rollback(db, dataDir);
     counts.push(objects(db).length);
   }
-  expect(counts).toEqual([12, 10, 6, 4, 0]);
+  expect(counts).toEqual([12, 12, 10, 6, 4, 0]);
 });
 
 test('a second migrate changes nothing and makes no backup', () => {
@@ -97,7 +98,7 @@ test('migrating an existing database first backs up its data', () => {
   const dataDir = tempDataDir();
   const db = tempDatabase(dataDir);
   migrate(db, dataDir);
-  rollback(db, dataDir);
+  rollback(db, dataDir, 2);
   db.$client.exec(
     `INSERT INTO candidate_profile (id, full_name) VALUES (1, 'Before')`,
   );

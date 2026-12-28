@@ -115,6 +115,9 @@ export const applications = sqliteTable('applications', {
   appliedAt: text('applied_at'),
   createdAt,
   updatedAt,
+  /** Method and address the reviewed form sends to. */
+  formTarget: text('form_target'),
+  reviewError: text('review_error'),
 });
 
 export const runSteps = sqliteTable('run_steps', {

@@ -14,7 +14,7 @@
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
 | Version / Date | `0.3` · `2026-12-28` |
-| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `API-18..22`, `pnpm demo`) built, dark theme only, no CSV export or mode switch |
+| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `API-18..22`, `pnpm demo`) built, dark theme only, no CSV export; Phase 4b (`prepare`, `API-23..24`, `SCR-2`) built on the local test portal only |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 
@@ -132,7 +132,7 @@ All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health
 | API-16 | GET | `/runs/:id/events` | SSE stream read with `fetch()`; `Last-Event-ID` replays missed `run_steps` (`step`, `run_status`, `needs_review`, `action_needed`, `heartbeat`, `done`) |
 | API-17 | POST | `/runs/:id/control` | `{ action: 'pause' | 'resume' | 'stop' }` (`US-3`, `US-6`) |
 | API-18..22 | CRUD | `/applications` (`/:id`) | Filter (incl. `run_id`, `status=found`)/search/paginate, manual add, detail, update interview/status, delete + unlink PNG |
-| API-23 | POST | `/applications/:id/decision` | `{ action: 'approve_submit' | 'skip' | 'focus_browser' }` — mints/consumes `approval_nonce` (`US-5`); `409 FORM_STALE` if the prepared tab is gone |
+| API-23 | POST | `/applications/:id/decision` | `{ action: 'approve_submit' | 'skip' | 'focus_browser' | 'refill' }` — mints/consumes `approval_nonce` (`US-5`); `409 FORM_STALE` if the prepared tab is gone, `FORM_CHANGED` or `FORM_TARGET_CHANGED` if it differs from what was reviewed. `refill` fills a lost form again without Claude |
 | API-24 | GET | `/applications/:id/screenshot` | Containment-verified PNG stream, shown through a blob URL |
 | API-25 | GET | `/applications/export.csv` | Formula-safe UTF-8 CSV, downloaded through a blob URL (`US-8`) |
 
@@ -201,6 +201,15 @@ Claude returns exactly one action per call. The server re-validates it with the 
 
 **Phase 4a gate (user decision, stricter than the table below).** Agent mode also aborts `HEAD` and `OPTIONS`, and no adapter has `safeWrites`. The gate stays closed when a run waits for the user or ends. It opens only when the user calls `API-11`, and closes again on resume or a new run.
 
+**Phase 4b (user decisions, they replace the text around them).**
+- Claude has no `fill`, `select`, `check`, `upload_cv` or `request_review` action. After `extract_job`, the server opens the form in its own tab and asks Claude one question: which saved answer fits which field (`{ fields: [{ ref, source: profile | qa | cv, key }] }`). Free text is not possible. The server then fills the form, takes the PNG and parks the job.
+- Claude sees profile key names and Q&A questions, not the answers. An option, radio or checkbox is set only when the saved answer states exactly one of the choices. Everything else stays empty and flagged.
+- A filled tab is sealed: it sends nothing, not even a `GET`, and stays sealed while the user signs in elsewhere. **Focus browser** does not open the gate. While any form waits, pop-up windows are blocked in the whole browser, so a sign-in that uses one (Google, Facebook) works only with an empty queue.
+- Approval compares the form with the reviewed fields and target first. One request passes, and only from that tab, with the exact method and URL. The gate shuts before that request leaves, and no redirect of it is followed.
+- A portal that uploads the CV as soon as it is chosen is flagged and cannot be approved: that would need a second write.
+- After a restart, `needs_review` rows become `draft` (`TEST-17`) and stay in `SCR-2` with **Fill again**. If the restart cut off a submission, the row warns that the portal may have received it.
+- `MIG-6` adds `applications.form_target` and `applications.review_error`.
+
 **Write gate.** `BrowserManager` is always in one of three modes:
 | Mode | Who acts | Network writes (non-`GET`/`HEAD`/`OPTIONS`) |
 |---|---|---|
@@ -208,7 +217,7 @@ Claude returns exactly one action per call. The server re-validates it with the 
 | `human` | User only: login, CAPTCHA, focus browser. All agent actions are refused | Allowed |
 | `submit` | `submitApproved()` only, no Claude call. Needs an unused nonce for that application | Only the adapter's `approvedWrites`, only from that tab, for at most 30 s |
 
-- The gate covers `fetch`/XHR and beacons as well as HTML form posts, because single-page portals usually submit with `fetch`. It uses `context.route()` with `serviceWorkers: 'block'`, since service-worker requests bypass routing. WebSocket messages and `GET` requests with side effects are not covered; the submit-locator check is the second barrier.
+- The gate covers `fetch`/XHR and beacons as well as HTML form posts, because single-page portals usually submit with `fetch`. It uses `context.route()` with `serviceWorkers: 'block'`, since service-worker requests bypass routing. WebSockets are sent to a proxy address that leads nowhere, in every mode, because `context.route()` and `routeWebSocket()` miss the ones a worker opens. Redirects are checked hop by hop through CDP `Fetch` at the response stage. That hook does not see inside cross-site frames, so agent mode does not load any. `GET` requests with side effects are covered only in sealed form tabs; elsewhere the submit-locator check is the second barrier. WebRTC and WebTransport are not covered.
 - Agent-context requests to loopback or private addresses are aborted (except the test fixture host).
 - **CV upload:** if a portal uploads the file as soon as it is selected, `upload_cv` only queues it. The upload runs inside `submit` mode after approval, so no CV leaves the machine unapproved.
 - **Known limit:** a multi-page form that saves to the server between pages stops at the first save. It is parked at `needs_review` as partial and the user finishes it in the browser. Actual Kalibrr write endpoints are **unverified** until Phase 4.
