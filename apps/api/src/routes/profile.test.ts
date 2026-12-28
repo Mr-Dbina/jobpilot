@@ -209,6 +209,19 @@ describe('CV', () => {
     expect(download.rawPayload).toEqual(pdf);
   });
 
+  test('the sixth upload within a minute returns 429 and stores nothing', async () => {
+    const setup = await testApp();
+    for (let count = 1; count <= 5; count++) {
+      expect((await upload(setup, pdf)).statusCode).toBe(201);
+    }
+    const before = stored(setup);
+    const response = await upload(setup, pdf);
+    expect(response.statusCode).toBe(429);
+    expect(response.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+    expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
+    expect(stored(setup)).toEqual(before);
+  });
+
   test('a new upload replaces the old file', async () => {
     const setup = await testApp();
     await upload(setup, pdf);

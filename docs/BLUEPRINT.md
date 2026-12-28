@@ -14,7 +14,7 @@
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
 | Version / Date | `0.3` · `2026-12-28` |
-| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `API-18..22`, `pnpm demo`) built, dark theme only, no CSV export; Phase 4b (`prepare`, `API-23..24`, `SCR-2`) built on the local test portal only |
+| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `API-18..22`, `pnpm demo`) built, dark theme only, no CSV export; Phase 4b (`prepare`, `API-23..24`, `SCR-2`) built on the local test portal only; Phase 7 audit done, 0 Critical/High open |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 
@@ -217,7 +217,9 @@ Claude returns exactly one action per call. The server re-validates it with the 
 | `human` | User only: login, CAPTCHA, focus browser. All agent actions are refused | Allowed |
 | `submit` | `submitApproved()` only, no Claude call. Needs an unused nonce for that application | Only the adapter's `approvedWrites`, only from that tab, for at most 30 s |
 
-- The gate covers `fetch`/XHR and beacons as well as HTML form posts, because single-page portals usually submit with `fetch`. It uses `context.route()` with `serviceWorkers: 'block'`, since service-worker requests bypass routing. WebSockets are sent to a proxy address that leads nowhere, in every mode, because `context.route()` and `routeWebSocket()` miss the ones a worker opens. Redirects are checked hop by hop through CDP `Fetch` at the response stage. That hook does not see inside cross-site frames, so agent mode does not load any. `GET` requests with side effects are covered only in sealed form tabs; elsewhere the submit-locator check is the second barrier. WebRTC and WebTransport are not covered.
+- The gate covers `fetch`/XHR and beacons as well as HTML form posts, because single-page portals usually submit with `fetch`. It uses `context.route()` with `serviceWorkers: 'block'`, since service-worker requests bypass routing. WebSockets are sent to a proxy address that leads nowhere, in every mode, because `context.route()` and `routeWebSocket()` miss the ones a worker opens. Redirects are checked hop by hop through CDP `Fetch` at the response stage. That hook does not see inside cross-site frames, so agent mode does not load any. `GET` requests with side effects are covered only in sealed form tabs; elsewhere the submit-locator check is the second barrier.
+- **Ways out that `context.route()` never sees** (found in the Phase 7 audit, `side-channels.test.ts`): `SharedWorker`, `fetchLater` and FedCM are turned off with a Chromium flag. WebRTC is removed from every frame before the page's scripts run. WebTransport is refused because HTTPS goes through a local pass-through tunnel. Preloading, preconnect and DNS prefetch are turned off in the profile's settings. Pages behind the gate run in a CSP sandbox without downloads and pop-ups. A tab's scripts are stopped and its last requests refused before it closes.
+- **Still open (Medium):** a sealed form can hand text to another tab of the same portal (cookie, `localStorage`, `BroadcastChannel`), and that tab may send it in a `GET`. A page that floods the network on purpose while its tab closes can get a request through. Fix or accept both before a live adapter is enabled.
 - Agent-context requests to loopback or private addresses are aborted (except the test fixture host).
 - **CV upload:** if a portal uploads the file as soon as it is selected, `upload_cv` only queues it. The upload runs inside `submit` mode after approval, so no CV leaves the machine unapproved.
 - **Known limit:** a multi-page form that saves to the server between pages stops at the first save. It is parked at `needs_review` as partial and the user finishes it in the browser. Actual Kalibrr write endpoints are **unverified** until Phase 4.
@@ -236,7 +238,7 @@ Claude returns exactly one action per call. The server re-validates it with the 
 - `SEC-1/3` N/A (single local user, no stored portal passwords).
 - `SEC-2/4/7` Loopback `127.0.0.1` bind, `Host`/`Origin` allowlist, per-boot `X-Local-Token` delivered by `GET /boot` (`API-26`). No cookies are set.
 - `SEC-5` Drizzle parameterized SQL only.
-- `SEC-6` React escaping, CSP `default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'`, CSV formula prefix `'`.
+- `SEC-6` React escaping, CSP `frame-ancestors 'none'` on the web server; `default-src 'self'; img-src 'self' blob:` and the CSV formula prefix `'` are not built yet.
 - `SEC-8` Claude CLI isolation (TRD 3.1), fixed action list (TRD 3.2), network write gate + `approval_nonce`, and an `<untrusted_page_data>` delimiter whose closing tag is escaped inside page text. The delimiter alone is not treated as a barrier.
 - `SEC-9` `.gitignore` blocks `data/`, `browser-profile/`, `.env`; strip password inputs/cookies and redact email/phone before Claude; Pino redacts PII.
 - `SEC-10` `%PDF-` magic bytes, 5 MB max, UUID filenames, `path.resolve` containment check.

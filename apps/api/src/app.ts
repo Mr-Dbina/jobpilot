@@ -71,9 +71,9 @@ export function buildApp(
         .send(failure('VALIDATION_ERROR', problems.join('; ')));
     }
     const status = error.statusCode ?? 500;
-    if (status === 413) {
+    if (status === 413 || status === 429) {
       // Reads and drops the rest: answering while the client still sends makes
-      // the Vite proxy report 502 instead of 413.
+      // the Vite proxy report 502 instead.
       await finished(request.raw.resume()).catch(() => undefined);
     }
     if (status < 500 || error instanceof AppError) {

@@ -86,10 +86,8 @@ test('no write leaves the browser until the user opens it', async () => {
 test('the agent tab stays on the portal and opens no other tab', async () => {
   const { site, page } = await openPortal();
   await page.goto(site.origin);
-  const popup = page.waitForEvent('popup');
-  await page.evaluate(() => void window.open('/jobs'));
-  await popup;
-  await vi.waitFor(() => expect(page.context().pages()).toHaveLength(1));
+  expect(await page.evaluate(() => window.open('/jobs'))).toBeNull();
+  expect(page.context().pages()).toHaveLength(1);
   await expect(page.goto('https://other.example/')).rejects.toThrow(
     'ERR_BLOCKED_BY_CLIENT',
   );

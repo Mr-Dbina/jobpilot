@@ -18,6 +18,17 @@ export default defineConfig({
     host: '127.0.0.1',
     port: Number(new URL(env.WEB_ORIGIN ?? 'http://127.0.0.1:5173').port),
     strictPort: true,
+    // Vite serves any file of the repo by default, to any page on localhost.
+    // That includes the database, the CV and the browser profile.
+    cors: false,
+    fs: {
+      allow: ['apps/web', 'packages/shared', 'node_modules'].map((folder) =>
+        path.join(root, folder),
+      ),
+    },
+    // Another site must not lay this page under its own, to steal the click on
+    // "Approve & submit".
+    headers: { 'content-security-policy': "frame-ancestors 'none'" },
     proxy: { '/boot': api, '/health': api, '/api': api },
   },
 });

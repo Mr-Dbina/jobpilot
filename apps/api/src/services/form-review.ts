@@ -149,7 +149,7 @@ export class FormReview {
   async release(id: string) {
     const page = this.#tabs.get(id);
     this.#tabs.delete(id);
-    await page?.close().catch(() => undefined);
+    if (page) await this.#browser.closeTab(page);
   }
 
   screenshotFile(row: Row) {

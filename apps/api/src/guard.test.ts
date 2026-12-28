@@ -84,6 +84,18 @@ describe('API guard', () => {
       ['PUT', '/settings'],
       ['POST', '/browser/launch'],
       ['GET', '/browser/status'],
+      ['GET', '/runs'],
+      ['POST', '/runs'],
+      ['GET', '/runs/1'],
+      ['POST', '/runs/1/control'],
+      ['GET', '/runs/1/events'],
+      ['GET', '/applications'],
+      ['POST', '/applications'],
+      ['GET', '/applications/1'],
+      ['PATCH', '/applications/1'],
+      ['DELETE', '/applications/1'],
+      ['POST', '/applications/1/decision'],
+      ['GET', '/applications/1/screenshot'],
     ] as const) {
       const response = await app.inject({
         method,

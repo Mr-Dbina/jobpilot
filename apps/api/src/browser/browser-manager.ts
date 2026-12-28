@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, openSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { BrowserState } from '@jobpilot/shared';
@@ -11,23 +18,62 @@ import {
   type Route,
 } from 'playwright';
 import { AppError } from '../errors.ts';
+import { startHttpsTunnel } from './https-tunnel.ts';
 import { blockReason } from './write-gate.ts';
 
 export const installCommand =
   'pnpm --filter @jobpilot/api exec playwright install chromium';
 
 const closeTimeoutMs = 5000;
+/** How long the gate gets to refuse what a closing page has already sent. */
+const drainMs = 500;
 /** How long a click may take to send the form, and the portal to answer. */
 const sendTimeoutMs = 5000;
 const answerTimeoutMs = 30_000;
 
-// WebSockets never pass through request routing, and Playwright's own hook
-// misses the ones a worker opens. They alone use the "socks" entry, which
-// leads nowhere. Everything else connects directly.
-const noWebSockets = [
-  '--proxy-server=http=direct://;https=direct://;socks=socks5://127.0.0.1:9',
+// These send requests that never pass through request routing.
+const chromiumArgs = (tunnelPort: number) => [
+  // WebSockets alone use the "socks" entry, which leads nowhere. Playwright's
+  // own hook misses the ones a worker opens. The tunnel stops WebTransport.
+  `--proxy-server=http=direct://;https=http://127.0.0.1:${tunnelPort};socks=socks5://127.0.0.1:9`,
   '--proxy-bypass-list=<-loopback>',
+  '--disable-blink-features=SharedWorker,FetchLaterAPI,FedCm',
 ];
+
+/**
+ * For pages behind the gate: no downloads, whose requests are not routed, and
+ * no pop-up windows.
+ */
+const guardedPolicy =
+  'sandbox allow-forms allow-modals allow-same-origin allow-scripts';
+
+/** Runs in every frame, before the scripts of the page. */
+function guardPage() {
+  // WebRTC is not routed, and Chromium has no switch that stops all of it.
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+    Reflect.deleteProperty(window, name);
+  }
+  // Requests that a page sends while its tab closes are not routed. The page
+  // cannot replace what is read here.
+  const stop = Function.prototype.call.bind(
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the event as "this"
+    Event.prototype.stopImmediatePropagation,
+  ) as (event: Event) => void;
+  for (const type of [
+    'visibilitychange',
+    'beforeunload',
+    'pagehide',
+    'unload',
+  ]) {
+    window.addEventListener(type, (event) => stop(event), true);
+  }
+  // So a page must not close its own tab. Sign-in pop-ups still may.
+  const close = window.close.bind(window);
+  const isPopup = window.opener !== null;
+  window.close = () => {
+    if (isPopup) close();
+  };
+}
 
 export type FormTarget = { method: string; url: string };
 export type PortalAnswer = {
@@ -115,6 +161,37 @@ export class BrowserManager {
   /** From here on, only an approved submission leaves this tab. */
   seal(page: Page) {
     this.#formTabs.set(page, 'sealed');
+  }
+
+  /** Closes a tab, and sends nothing that its page still wanted to send. */
+  async closeTab(page: Page) {
+    await this.#silence(page);
+    await page.close().catch(() => undefined);
+  }
+
+  /**
+   * Chromium lets waiting requests go when a tab closes. So the scripts of the
+   * page stop first, its last requests are refused as usual, and then the page
+   * is unloaded: its scripts would start again when the tab closes.
+   */
+  async #silence(page: Page) {
+    const stopScripts = async () => {
+      const session = await page.context().newCDPSession(page);
+      // Refused inside Chromium, so a flood of requests does not pile up here.
+      await session.send('Network.enable');
+      await session.send('Network.setBlockedURLs', { urls: ['*'] });
+      await session.send('Emulation.setScriptExecutionDisabled', {
+        value: true,
+      });
+      await sleep(drainMs);
+    };
+    // A page that hangs must not keep the tab open.
+    await Promise.race([stopScripts(), sleep(closeTimeoutMs)]).catch(
+      () => undefined,
+    );
+    await page
+      .goto('about:blank', { timeout: closeTimeoutMs })
+      .catch(() => undefined);
   }
 
   /** How many fetch and XHR calls of this tab the gate has stopped. */
@@ -207,6 +284,7 @@ export class BrowserManager {
   async close() {
     const context = await this.#context?.catch(() => undefined);
     if (!context) return;
+    await Promise.all(context.pages().map((page) => this.#silence(page)));
     // Closing during a page load hangs while a route is set. Offline first,
     // so nothing gets out once the write gate is gone.
     await context.setOffline(true).catch(() => undefined);
@@ -235,28 +313,37 @@ export class BrowserManager {
         'Another program is using the browser profile. Close that Chromium window, then try again.',
       );
     }
+    this.#turnOffPreloading();
+    const tunnel = await startHttpsTunnel();
     const context = await this.#launch(this.#profileDir, {
       headless: false,
       // Playwright turns the sandbox off by default.
       chromiumSandbox: true,
       viewport: null,
-      args: noWebSockets,
+      args: chromiumArgs(tunnel.port),
       // Requests from service workers would bypass the write gate.
       serviceWorkers: 'block',
       // server.ts closes the browser on these signals.
       handleSIGINT: false,
       handleSIGTERM: false,
       handleSIGHUP: false,
+    }).catch((error: unknown) => {
+      tunnel.close();
+      throw error;
     });
-    context.on('close', () => (this.#context = undefined));
+    context.on('close', () => {
+      this.#context = undefined;
+      tunnel.close();
+    });
     await context.route('**/*', (route) => this.#checkRequest(route));
+    await context.addInitScript(guardPage);
     context.on('page', (page) => {
       this.#watch(page).catch(() => undefined);
       if (this.#writeGate === 'open') return;
       // The agent works in one tab, so a page cannot open another.
       void page
         .opener()
-        .then((opener) => opener && page.close())
+        .then((opener) => opener && this.closeTab(page))
         .catch(() => undefined);
     });
     return context;
@@ -345,6 +432,26 @@ export class BrowserManager {
         session
           .send('Fetch.continueRequest', { requestId })
           .catch(() => undefined);
+      /** Chromium ignores a policy that is added to a passed answer. */
+      const passGuarded = async (responseCode: number) => {
+        try {
+          const { body, base64Encoded } = await session.send(
+            'Fetch.getResponseBody',
+            { requestId },
+          );
+          await session.send('Fetch.fulfillRequest', {
+            requestId,
+            responseCode,
+            responseHeaders: [
+              ...(event.responseHeaders ?? []),
+              { name: 'content-security-policy', value: guardedPolicy },
+            ],
+            body: base64Encoded ? body : Buffer.from(body).toString('base64'),
+          });
+        } catch {
+          await fail('BlockedByClient');
+        }
+      };
 
       const submission = this.#submission;
       if (
@@ -374,9 +481,12 @@ export class BrowserManager {
         return;
       }
 
-      if (!isRedirect) return void pass();
       const formTab = this.#formTabs.get(page);
       const isChecked = this.#writeGate === 'closed' || formTab !== undefined;
+      if (!isRedirect) {
+        const isPage = status !== null && event.resourceType === 'Document';
+        return void (isChecked && isPage ? passGuarded(status) : pass());
+      }
       const isStopped =
         isChecked &&
         (formTab === 'sealed' ||
@@ -394,6 +504,28 @@ export class BrowserManager {
     await session.send('Fetch.enable', {
       patterns: [{ urlPattern: '*', requestStage: 'Response' }],
     });
+  }
+
+  /**
+   * Chromium looks up and connects to addresses that a page only hints at,
+   * and loads pages ahead. None of that is routed. Only this setting stops it.
+   */
+  #turnOffPreloading() {
+    const file = path.join(this.#profileDir, 'Default', 'Preferences');
+    let settings: Record<string, unknown> = {};
+    try {
+      settings = JSON.parse(readFileSync(file, 'utf8')) as typeof settings;
+    } catch (error) {
+      // A new profile has no file. Chromium replaces a damaged one itself.
+      const isMissing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+      if (!isMissing && !(error instanceof SyntaxError)) throw error;
+    }
+    settings.net = {
+      ...(settings.net as object | undefined),
+      network_prediction_options: 2,
+    };
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(settings));
   }
 
   // shortcut: reads the lock file Chromium uses on Windows only, add SingletonLock before running on macOS or Linux

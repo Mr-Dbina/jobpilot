@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { Db } from '../db/client.ts';
 import { agentRuns, runSteps } from '../db/schema.ts';
 import { ok } from '../errors.ts';
+import { rateLimit } from '../rate-limit.ts';
 import type { Run, RunEvent, RunLog } from '../services/run-log.ts';
 import type { RunOrchestrator } from '../services/run-orchestrator.ts';
 
@@ -56,7 +57,7 @@ export function runRoutes(
       .orderBy(asc(runSteps.id))
       .all();
 
-  app.post('/runs', async (request, reply) => {
+  app.post('/runs', { onRequest: rateLimit(60) }, async (request, reply) => {
     const run = await runs.start(startRunSchema.parse(request.body));
     return reply.code(201).send(ok(runView(run)));
   });

@@ -13,14 +13,16 @@ export async function hostileSite() {
       response.writeHead(Number(status), { location: link }).end();
       return;
     }
-    const isScript = url === '/worker.js';
+    const isScript = url === '/worker.js' || url === '/shared.js';
     response
       .writeHead(200, {
         'content-type': isScript ? 'text/javascript' : 'text/html',
       })
       .end(
         isScript
-          ? 'new WebSocket("ws://" + location.host + "/from-worker")'
+          ? url === '/shared.js'
+            ? 'fetch("/leak-shared", { method: "POST" })'
+            : 'new WebSocket("ws://" + location.host + "/from-worker")'
           : `<title>Page</title><form method="post" action="/send"><input name="a" value="1"><button>Go</button></form>`,
       );
   });

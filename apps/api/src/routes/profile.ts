@@ -8,6 +8,7 @@ import { containedPath } from '../contained-path.ts';
 import type { Db } from '../db/client.ts';
 import { candidateProfile } from '../db/schema.ts';
 import { AppError, ok } from '../errors.ts';
+import { rateLimit } from '../rate-limit.ts';
 
 const maxCvBytes = 5 * 1024 * 1024;
 
@@ -111,7 +112,8 @@ export function profileRoutes(app: FastifyInstance, db: Db, dataDir: string) {
       (_request, body, parsed) => parsed(null, body),
     );
 
-    upload.post('/profile/cv', { bodyLimit: maxCvBytes }, (request, reply) => {
+    const options = { bodyLimit: maxCvBytes, onRequest: rateLimit(5) };
+    upload.post('/profile/cv', options, (request, reply) => {
       const pdf = request.body;
       if (
         !Buffer.isBuffer(pdf) ||
