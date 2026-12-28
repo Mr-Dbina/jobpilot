@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest';
 import { tempDataDir } from './db/test-database.ts';
 
 // Each test starts a Node process, which takes seconds on a busy machine.
-vi.setConfig({ testTimeout: 15_000 });
+vi.setConfig({ testTimeout: 40_000 });
 
 function runServer(overrides: Record<string, string>) {
   return spawnSync(
@@ -13,7 +13,7 @@ function runServer(overrides: Record<string, string>) {
     [path.join(import.meta.dirname, 'server.ts')],
     {
       encoding: 'utf8',
-      timeout: 10_000,
+      timeout: 30_000,
       env: {
         ...process.env,
         API_PORT: '3001',

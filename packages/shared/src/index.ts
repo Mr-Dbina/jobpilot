@@ -60,9 +60,76 @@ export const PORTAL_POLICY = {
   linkedin: { name: 'LinkedIn', automation: 'manual_only' },
 } as const;
 
-export const launchSchema = z.strictObject({
-  portal: z.enum(['kalibrr', 'indeed_ph', 'jobstreet', 'linkedin']),
+const portalSchema = z.enum(['kalibrr', 'indeed_ph', 'jobstreet', 'linkedin']);
+
+export const launchSchema = z.strictObject({ portal: portalSchema });
+
+export const startRunSchema = z.strictObject({
+  goal_prompt: z.string().trim().min(1).max(1000),
+  mode: z.literal('search_only', 'only search_only is available'),
+  portals: z.array(portalSchema).min(1).max(4),
+  max_jobs: z.int().min(1).max(20).default(20),
+  /** Defaults to the saved setting. */
+  max_steps_per_job: z.int().min(5).max(50).optional(),
 });
+export type StartRun = z.infer<typeof startRunSchema>;
+
+export const controlRunSchema = z.strictObject({
+  action: z.enum(['pause', 'resume', 'stop']),
+});
+
+const reason = z.string().max(200);
+/** Playwright adds the f part after the first page load. */
+const ref = z.string().regex(/^(f[0-9]{1,5})?e[0-9]{1,5}$/);
+const field = z.string().max(1000);
+
+/**
+ * The only actions Claude can ask for (TRD 3.2). Form actions are left out, so
+ * a search_only run rejects them as unknown.
+ */
+export const agentStepSchema = z.strictObject({
+  step: z.discriminatedUnion('action', [
+    z.strictObject({
+      action: z.literal('search'),
+      query: z.string().max(120),
+      location: z.string().max(80),
+      reason,
+    }),
+    z.strictObject({ action: z.enum(['navigate', 'click']), ref, reason }),
+    z.strictObject({
+      action: z.literal('extract_job'),
+      company: field,
+      job_title: field,
+      location: field,
+      work_setup: field,
+      salary: field,
+      deadline_text: field,
+      eligibility: field,
+      required_skills: z.array(z.string().max(80)).max(30),
+      reason,
+    }),
+    z.strictObject({
+      action: z.enum(['skip_job', 'ask_user', 'finish']),
+      reason,
+    }),
+  ]),
+});
+export type AgentStep = z.infer<typeof agentStepSchema>['step'];
+
+const trackingParam =
+  /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid|ref|referrer|source|src|trk)$/i;
+
+/** Two links to the same opening give the same text (FAIL-6). */
+export function normalizeJobUrl(link: string) {
+  const url = new URL(link);
+  url.hash = '';
+  for (const name of [...url.searchParams.keys()]) {
+    if (trackingParam.test(name)) url.searchParams.delete(name);
+  }
+  url.searchParams.sort();
+  url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+  return url.href;
+}
 
 /** locked: another program is using the browser profile. */
 export type BrowserState = 'open' | 'closed' | 'locked';
@@ -71,8 +138,8 @@ export type ClaudeStatus = {
   status: 'ok' | 'missing' | 'failed';
   version: string | null;
   message: string | null;
-  /** The isolation self-check (TRD 3.1) arrives in Phase 4. */
-  isolation: 'not_checked';
+  /** Result of the self-check (TRD 3.1). Runs are refused unless isolated. */
+  isolation: 'not_checked' | 'isolated' | 'not_isolated';
 };
 
 export type BrowserStatus = {

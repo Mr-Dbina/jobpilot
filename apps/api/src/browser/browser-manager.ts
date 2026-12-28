@@ -1,11 +1,20 @@
 import { closeSync, existsSync, openSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { BrowserState } from '@jobpilot/shared';
-import { chromium, type BrowserContext } from 'playwright';
+import {
+  chromium,
+  type BrowserContext,
+  type Request,
+  type Route,
+} from 'playwright';
 import { AppError } from '../errors.ts';
+import { blockReason } from './write-gate.ts';
 
 export const installCommand =
   'pnpm --filter @jobpilot/api exec playwright install chromium';
+
+const closeTimeoutMs = 5000;
 
 export const isChromiumInstalled = () => existsSync(chromium.executablePath());
 
@@ -14,6 +23,11 @@ export class BrowserManager {
   #profileDir: string;
   #launch: typeof chromium.launchPersistentContext;
   #context: Promise<BrowserContext> | undefined;
+  /** Closed until the user opens the browser to sign in. */
+  #writeGate: 'closed' | 'open' = 'closed';
+  #agentOrigin: string | undefined;
+  /** Called for each request the write gate stops. */
+  onBlocked: ((method: string, url: string) => void) | undefined;
 
   constructor(
     profileDir: string,
@@ -29,8 +43,25 @@ export class BrowserManager {
     return this.#isLocked() ? 'locked' : 'closed';
   }
 
-  /** Opens a tab, starting the browser first if it is not running. */
-  async open() {
+  /** Opens a tab for the user, who may sign in: this opens the write gate. */
+  open() {
+    this.#writeGate = 'open';
+    return this.#openTab();
+  }
+
+  /** Closes the write gate and keeps every tab on the portal's origin. */
+  guardAgent(origin: string) {
+    this.#writeGate = 'closed';
+    this.#agentOrigin = origin;
+  }
+
+  /** Opens a tab for the agent, behind the write gate. */
+  openForAgent(origin: string) {
+    this.guardAgent(origin);
+    return this.#openTab();
+  }
+
+  async #openTab() {
     this.#context ??= this.#start();
     let context;
     try {
@@ -47,7 +78,16 @@ export class BrowserManager {
 
   async close() {
     const context = await this.#context?.catch(() => undefined);
-    await context?.close();
+    if (!context) return;
+    // Closing during a page load hangs while a route is set. Offline first,
+    // so nothing gets out once the write gate is gone.
+    await context.setOffline(true).catch(() => undefined);
+    await context
+      .unrouteAll({ behavior: 'ignoreErrors' })
+      .catch(() => undefined);
+    // Chromium sometimes saves its profile but never exits. Playwright then
+    // ends the process when the API exits.
+    await Promise.race([context.close(), sleep(closeTimeoutMs)]);
   }
 
   async #start() {
@@ -72,13 +112,39 @@ export class BrowserManager {
       // Playwright turns the sandbox off by default.
       chromiumSandbox: true,
       viewport: null,
+      // Requests from service workers would bypass the write gate.
+      serviceWorkers: 'block',
       // server.ts closes the browser on these signals.
       handleSIGINT: false,
       handleSIGTERM: false,
       handleSIGHUP: false,
     });
     context.on('close', () => (this.#context = undefined));
+    await context.route('**/*', (route) => this.#checkRequest(route));
+    context.on('page', (page) => {
+      if (this.#writeGate === 'open') return;
+      // The agent works in one tab, so a page cannot open another.
+      void page
+        .opener()
+        .then((opener) => opener && page.close())
+        .catch(() => undefined);
+    });
     return context;
+  }
+
+  #checkRequest(route: Route) {
+    const request = route.request();
+    if (this.#writeGate === 'open') return route.fallback();
+    const reason = blockReason(
+      request.method(),
+      request.url(),
+      isPageLoad(request),
+      this.#agentOrigin,
+    );
+    if (!reason) return route.fallback();
+    const aborted = route.abort('blockedbyclient');
+    this.onBlocked?.(request.method(), request.url());
+    return aborted;
   }
 
   // shortcut: reads the lock file Chromium uses on Windows only, add SingletonLock before running on macOS or Linux
@@ -89,5 +155,15 @@ export class BrowserManager {
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === 'EBUSY';
     }
+  }
+}
+
+function isPageLoad(request: Request) {
+  if (!request.isNavigationRequest()) return false;
+  try {
+    return request.frame().parentFrame() === null;
+  } catch {
+    // The frame does not exist yet while a new tab loads its first page.
+    return true;
   }
 }

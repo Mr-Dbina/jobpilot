@@ -7,6 +7,7 @@ import { BrowserManager } from './browser/browser-manager.ts';
 import type { Env } from './config/env.ts';
 import { migrate } from './db/migrate.ts';
 import { tempDatabase, tempDataDir } from './db/test-database.ts';
+import type { ActionDelay, Claude } from './services/run-orchestrator.ts';
 
 export function testEnv(dataDir: string): Env {
   return {
@@ -16,20 +17,33 @@ export function testEnv(dataDir: string): Env {
     DATA_DIR: dataDir,
     BROWSER_PROFILE_DIR: path.join(dataDir, 'browser-profile'),
     CLAUDE_CLI_BIN: 'claude',
+    CLAUDE_MODEL: 'sonnet',
     LOG_LEVEL: 'silent',
   };
 }
 
-/** The real Chromium, but with no window and no network access. */
-export function testBrowser(profileDir: string) {
+/**
+ * A browser with no window that reaches only `origin`, if given. The default
+ * is Chromium's light headless shell. Only the full 'chromium' locks its profile.
+ */
+export function testBrowser(
+  profileDir: string,
+  origin?: string,
+  channel?: 'chromium',
+) {
   const browser = new BrowserManager(profileDir, async (folder, options) => {
     const context = await chromium.launchPersistentContext(folder, {
       ...options,
-      channel: 'chromium',
+      ...(channel && { channel }),
       headless: true,
     });
     await context.route('**/*', (route) =>
-      route.fulfill({ contentType: 'text/html', body: '<title>Fake</title>' }),
+      origin && new URL(route.request().url()).origin === origin
+        ? route.fallback()
+        : route.fulfill({
+            contentType: 'text/html',
+            body: '<title>Fake</title>',
+          }),
     );
     return context;
   });
@@ -48,13 +62,18 @@ export async function fetchToken(app: FastifyInstance) {
 }
 
 /** An app on a migrated temporary database, and headers that pass the guard. */
-export async function testApp(overrides: Partial<Env> = {}) {
+export async function testApp(
+  overrides: Partial<Env> = {},
+  claude?: Claude,
+  actionDelay?: ActionDelay,
+) {
   const dataDir = tempDataDir();
   const db = tempDatabase(dataDir);
   migrate(db, dataDir);
   const env = { ...testEnv(dataDir), ...overrides };
-  const app = buildApp(env, db, testBrowser(env.BROWSER_PROFILE_DIR));
+  const browser = testBrowser(env.BROWSER_PROFILE_DIR, env.TEST_PORTAL_ORIGIN);
+  const app = buildApp(env, db, browser, claude, actionDelay);
   onTestFinished(() => app.close());
   const headers = { host, 'x-local-token': await fetchToken(app) };
-  return { app, db, dataDir, headers };
+  return { app, db, browser, dataDir, headers };
 }

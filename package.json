@@ -14,6 +14,7 @@
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run",
+    "test-portal": "pnpm --filter @jobpilot/api test-portal",
     "db:migrate": "pnpm --filter @jobpilot/api db:migrate",
     "db:rollback": "pnpm --filter @jobpilot/api db:rollback",
     "db:backup": "pnpm --filter @jobpilot/api db:backup"

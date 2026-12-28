@@ -6,7 +6,14 @@ import { openDatabase } from './client.ts';
 
 export function tempDataDir() {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'jobpilot-test-'));
-  onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
+  onTestFinished(() => {
+    try {
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+    } catch (error) {
+      // Full Chromium sometimes holds its profile until the test process ends.
+      if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    }
+  });
   return dataDir;
 }
 

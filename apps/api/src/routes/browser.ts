@@ -9,13 +9,15 @@ import {
   isChromiumInstalled,
   type BrowserManager,
 } from '../browser/browser-manager.ts';
-import { checkClaude } from '../browser/claude-cli.ts';
+import type { ClaudeCli } from '../browser/claude-cli.ts';
 import { AppError, ok } from '../errors.ts';
+import type { RunOrchestrator } from '../services/run-orchestrator.ts';
 
 export function browserRoutes(
   app: FastifyInstance,
   browser: BrowserManager,
-  claudeBin: string,
+  claude: Pick<ClaudeCli, 'status'>,
+  runs: RunOrchestrator,
 ) {
   app.post('/browser/launch', async (request) => {
     const policy = PORTAL_POLICY[launchSchema.parse(request.body).portal];
@@ -24,6 +26,14 @@ export function browserRoutes(
         400,
         'PORTAL_NOT_AUTOMATED',
         `${policy.name} is manual add only.`,
+      );
+    }
+    // Opening the browser for the user also opens the write gate.
+    if (runs.isAgentActing()) {
+      throw new AppError(
+        409,
+        'RUN_ACTIVE',
+        'The agent is using the browser. Stop the run first.',
       );
     }
     const page = await browser.open();
@@ -43,7 +53,7 @@ export function browserRoutes(
         installed: isChromiumInstalled(),
         install_command: installCommand,
       },
-      claude: await checkClaude(claudeBin),
+      claude: await claude.status(),
     }),
   );
 }

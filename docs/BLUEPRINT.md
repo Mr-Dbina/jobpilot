@@ -14,7 +14,7 @@
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
 | Version / Date | `0.3` · `2026-12-28` |
-| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built |
+| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 
@@ -127,8 +127,8 @@ All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health
 | API-3..4 | POST/GET | `/profile/cv` | Upload (`%PDF-`, ≤ 5 MB; raw PDF body, URL-encoded name in `X-File-Name`) / stream active CV (`US-1`). Parsing deferred (Doc 5.1) |
 | API-5..8 | CRUD | `/qa-snippets` (`/:id`) | Manage screening Q&A bank (`US-1`) |
 | API-9..10 | GET/PUT | `/settings` | Read / update default caps, delay, theme, notifications |
-| API-11..12 | POST/GET | `/browser/launch` · `/browser/status` | Open persistent Chromium for login (enabled portals only) / check lock & Claude CLI (`US-2`). Phase 3 checks presence and version; `isolation` stays `not_checked` until Phase 4 |
-| API-13..15 | POST/GET | `/runs` · `/runs/:id` | Start run with `mode: 'search_only' | 'prepare'` (max 1 active; rejects held portals and `linkedin` with `400 PORTAL_NOT_AUTOMATED`) / list / detail + steps (`US-3`, `US-9`) |
+| API-11..12 | POST/GET | `/browser/launch` · `/browser/status` | Open persistent Chromium for login (enabled portals only) / check lock & Claude CLI (`US-2`). `claude.isolation` is `not_checked`, `isolated` or `not_isolated` (TRD 3.1). Launching opens the write gate, so it gives `409 RUN_ACTIVE` unless the run is waiting for the user |
+| API-13..15 | POST/GET | `/runs` · `/runs/:id` | Start run with `mode: 'search_only' | 'prepare'` (max 1 active; rejects held portals and `linkedin` with `400 PORTAL_NOT_AUTOMATED`; Phase 4a accepts `search_only` only and gives `409 PORTAL_NOT_READY` without `TEST_PORTAL_ORIGIN`) / list / detail + steps (`US-3`, `US-9`) |
 | API-16 | GET | `/runs/:id/events` | SSE stream read with `fetch()`; `Last-Event-ID` replays missed `run_steps` (`step`, `run_status`, `needs_review`, `action_needed`, `heartbeat`, `done`) |
 | API-17 | POST | `/runs/:id/control` | `{ action: 'pause' | 'resume' | 'stop' }` (`US-3`, `US-6`) |
 | API-18..22 | CRUD | `/applications` (`/:id`) | Filter (incl. `run_id`, `status=found`)/search/paginate, manual add, detail, update interview/status, delete + unlink PNG |
@@ -147,12 +147,13 @@ All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health
 ### 3.1 Claude CLI Isolation (`ADR-5`)
 ```
 claude -p --model <configured> --tools "" --strict-mcp-config --safe-mode --disable-slash-commands
-       --no-session-persistence --system-prompt <fixed text> --json-schema <3.2> --output-format json
+       --no-session-persistence --system-prompt <fixed text> --json-schema <3.2>
+       --output-format stream-json --verbose --include-hook-events
 ```
 - **Verified 2026-12-28 on CLI 2.1.358:** `--tools ""` and `--strict-mcp-config` give an empty tool list and no MCP servers. With `--json-schema`, the CLI adds only its internal `StructuredOutput` tool and returns the object in `structured_output`.
 - **Those two flags are not enough.** Tested alone, the CLI still ran the user's global hooks and followed instructions they injected. `--safe-mode` removed that. `--bare` is not usable here: it accepts only API-key auth, not a Claude login.
 - Spawn with `shell: false` so the empty `""` argument survives on Windows. Send the snapshot on stdin, never as an argument. Use an empty working directory. Kill after 60 s. Measured: about 5 s per call with the 3.2 schema and a tiny page. With the 2–6 s delay that is roughly 9 s per step, so `OBJ-1` (< 3 min) holds only up to about 20 steps; real pages are not measured yet.
-- **Startup self-check:** one `stream-json` call must report `mcp_servers: []`, tools limited to `StructuredOutput`, and no hook events. Otherwise `API-12` reports `CLAUDE_NOT_ISOLATED` and runs are refused. Repeat when the CLI version changes.
+- **Startup self-check:** one call must report `mcp_servers: []`, tools limited to `StructuredOutput`, and no hook events. Otherwise `API-12` reports `isolation: not_isolated` and runs are refused with `503 CLAUDE_NOT_ISOLATED`. Repeated when the CLI version changes. Every later call is checked the same way.
 
 ### 3.2 Agent Action Contract
 Claude returns exactly one action per call. The server re-validates it with the matching Zod schema in `packages/shared`, checks it against run mode and portal, then executes it. Unknown actions or extra fields are rejected.
@@ -160,7 +161,7 @@ Claude returns exactly one action per call. The server re-validates it with the 
 {
   "type": "object", "required": ["step"], "additionalProperties": false,
   "$defs": {
-    "ref": { "type": "string", "pattern": "^e[0-9]{1,5}$" },
+    "ref": { "type": "string", "pattern": "^(f[0-9]{1,5})?e[0-9]{1,5}$" },
     "reason": { "type": "string", "maxLength": 200 },
     "text": { "type": "string", "maxLength": 1000 }
   },
@@ -193,10 +194,12 @@ Claude returns exactly one action per call. The server re-validates it with the 
 | `select`, `check`, `upload_cv`, `request_review` | Set control / attach the active CV only / capture PNG + manifest and park at `needs_review` | No |
 
 - **Not available by design:** key presses, arbitrary JS, free-form URLs, new tabs, file paths, submit. `fill` uses `locator.fill()`, which sends no Enter key.
-- **Refs** are issued by `BrowserManager` per snapshot; stale refs are rejected. Whether Playwright's public ARIA snapshot supplies refs itself is **unverified** (check in Phase 4).
+- **Refs** are issued by `BrowserManager` per snapshot; stale refs are rejected. Playwright's public `ariaSnapshot({ mode: 'ai' })` supplies them (verified on 1.66.1). After the first page load they look like `f1e9`. The snapshot also shows typed passwords, so the sanitizer removes them.
 - **No guessing:** `salary`, `deadline_text`, `eligibility` and each skill must appear in the page text (whitespace and case normalized) or are stored empty. Code, not Claude, parses `deadline_text` into a date; relative or ambiguous dates stay empty.
 - **PII:** Claude sees profile key names, not the email or phone values. Both are redacted from `cv_text` before any prompt.
 - **External apply links** leave the portal allowlist, so the job is kept as `found` with its link for manual application.
+
+**Phase 4a gate (user decision, stricter than the table below).** Agent mode also aborts `HEAD` and `OPTIONS`, and no adapter has `safeWrites`. The gate stays closed when a run waits for the user or ends. It opens only when the user calls `API-11`, and closes again on resume or a new run.
 
 **Write gate.** `BrowserManager` is always in one of three modes:
 | Mode | Who acts | Network writes (non-`GET`/`HEAD`/`OPTIONS`) |
@@ -435,7 +438,7 @@ CREATE INDEX idx_run_steps_run_id_id ON run_steps(run_id, id ASC);
 
 Deferred past January 8: Indeed PH and JobStreet adapters, CSV export, CV auto-parsing, light theme, sidebar collapse and tablet polish, 2,000-row benchmark, backup/restore, CI. Not cuttable: write gate, CLI isolation, token guard, approval flow.
 
-**Phase 4a note: test the write gate against Kalibrr search first.** The gate blocks every non-`GET`/`HEAD`/`OPTIONS` request, and Kalibrr may load search results with such a request (unverified), which would leave the results empty. Before building the rest of Phase 4a, open a Kalibrr search with the gate on and record what it blocks. Kalibrr `safeWrites` starts empty; every entry (exact host + method + path) needs the user's approval before it is added.
+**Phase 4a note: test the write gate against Kalibrr search first.** The gate blocks every non-`GET`/`HEAD`/`OPTIONS` request, and Kalibrr may load search results with such a request (unverified), which would leave the results empty. **Not done yet:** Phase 4a was built against the test portal only, by user decision. Before writing the live Kalibrr adapter, open a Kalibrr search with the gate on and record what it blocks. Kalibrr `safeWrites` starts empty; every entry (exact host + method + path) needs the user's approval before it is added.
 
 ### 2. Failure Register (`FAIL-1..FAIL-15`, mitigations planned; tests not written yet)
 | ID | Sev | Failure | Prevention | Test |

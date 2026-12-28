@@ -20,6 +20,18 @@ const envSchema = z.object({
   DATA_DIR: folder,
   BROWSER_PROFILE_DIR: folder,
   CLAUDE_CLI_BIN: required,
+  CLAUDE_MODEL: z.string().trim().min(1).default('sonnet'),
+  TEST_PORTAL_ORIGIN: z
+    .union([
+      z.literal('').transform(() => undefined),
+      z
+        .string()
+        .regex(
+          /^http:\/\/127\.0\.0\.1:\d+$/,
+          'must look like http://127.0.0.1:4100',
+        ),
+    ])
+    .optional(),
   LOG_LEVEL: z.enum(
     ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'],
     'must be fatal, error, warn, info, debug, trace or silent',

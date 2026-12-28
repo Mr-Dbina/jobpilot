@@ -17,6 +17,7 @@ describe('loadEnv', () => {
     const root = path.resolve(import.meta.dirname, '../../../..');
     expect(loadEnv(valid)).toEqual({
       ...valid,
+      CLAUDE_MODEL: 'sonnet',
       API_PORT: 3001,
       DATA_DIR: path.join(root, 'data'),
       BROWSER_PROFILE_DIR: path.join(root, 'browser-profile'),
@@ -45,6 +46,14 @@ describe('loadEnv', () => {
       expect(() => loadEnv({ ...valid, WEB_ORIGIN })).toThrow('WEB_ORIGIN:');
     },
   );
+
+  test('TEST_PORTAL_ORIGIN may be empty, and must be on this computer', () => {
+    const load = (TEST_PORTAL_ORIGIN: string) =>
+      loadEnv({ ...valid, TEST_PORTAL_ORIGIN }).TEST_PORTAL_ORIGIN;
+    expect(load('')).toBeUndefined();
+    expect(load('http://127.0.0.1:4100')).toBe('http://127.0.0.1:4100');
+    expect(() => load('https://www.kalibrr.com')).toThrow('TEST_PORTAL_ORIGIN');
+  });
 
   test('names every missing variable', () => {
     for (const name of Object.keys(valid)) {

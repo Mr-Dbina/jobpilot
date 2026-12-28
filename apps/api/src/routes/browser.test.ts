@@ -54,7 +54,8 @@ test('launch refuses an unknown portal', async () => {
 
 test('launch returns 409 PROFILE_LOCKED when the profile is in use', async () => {
   const setup = await testApp();
-  await testBrowser(path.join(setup.dataDir, 'browser-profile')).open();
+  const profileDir = path.join(setup.dataDir, 'browser-profile');
+  await testBrowser(profileDir, undefined, 'chromium').open();
   const response = await launch(setup, 'kalibrr');
   expect(response.statusCode).toBe(409);
   expect(response.json()).toMatchObject({ error: { code: 'PROFILE_LOCKED' } });

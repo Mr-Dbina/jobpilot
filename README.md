@@ -2,7 +2,7 @@
 
 Local web app that finds software and AI internships and junior roles, pre-fills applications and tracks them. It runs on `127.0.0.1` only, and nothing is submitted without your approval.
 
-Status: Phase 3 (Local guard, profile and browser). The API has the token guard, profile, CV upload, Q&A snippets, settings and the Chromium launcher. The web app is still a placeholder. The full plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
+Status: Phase 4a (search-only agent). The API has the token guard, profile, CV upload, Q&A snippets, settings, the Chromium launcher and search runs on a local test portal. Real portals are not connected yet. The web app is still a placeholder. The full plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Setup
 
@@ -30,6 +30,7 @@ pnpm dev
 | `pnpm lint`        | ESLint and Prettier check                                        |
 | `pnpm format`      | Format files                                                     |
 | `pnpm test`        | Run tests                                                        |
+| `pnpm test-portal` | Start the local test job site on port 4100                       |
 | `pnpm db:migrate`  | Create or update the database                                    |
 | `pnpm db:rollback` | Undo the last migration, or the last N with `pnpm db:rollback N` |
 | `pnpm db:backup`   | Save a copy of the database                                      |
@@ -43,6 +44,22 @@ To upload a CV, send the PDF as the request body of `POST /api/v1/profile/cv`, w
 ## Browser
 
 `POST /api/v1/browser/launch` with `{"portal":"kalibrr"}` opens a visible Chromium window. Sign in there yourself. The session stays in `BROWSER_PROFILE_DIR`, and JobPilot never stores a password. Stop the API with Ctrl+C so Chromium can save the session. In dev, the API restarts when its code changes, which closes the browser.
+
+## Search runs
+
+A run searches the test portal, asks Claude for one action at a time, and saves up to 20 openings with links. It needs the Claude Code CLI, signed in. It never fills in or submits a form.
+
+1. Run `pnpm test-portal` in its own terminal.
+2. Set `TEST_PORTAL_ORIGIN=http://127.0.0.1:4100` in `.env` and start the API.
+3. Send `POST /api/v1/runs` with `{"goal_prompt":"Find 5 software internships","mode":"search_only","portals":["kalibrr"]}`.
+4. Follow `GET /api/v1/runs/:id/events`, a server-sent event stream. To get only missed steps after a drop, send the last id as `Last-Event-ID`.
+5. Send `{"action":"pause"}`, `resume` or `stop` to `POST /api/v1/runs/:id/control`.
+
+The test portal stands in for Kalibrr, so its openings are saved as `kalibrr` with `127.0.0.1` links. Use a separate `DATA_DIR` to keep them out of your own database.
+
+When the portal shows a sign-in page or a human check, the run waits for you. `POST /api/v1/browser/launch` lets you use the browser, then `resume` continues. At all other times during a run, the browser blocks every request that is not a `GET`.
+
+Each time it starts, the API makes one short Claude call to check that the CLI has no tools, MCP servers or hooks. `GET /api/v1/browser/status` shows the result, and runs are refused if it fails.
 
 ## Database
 

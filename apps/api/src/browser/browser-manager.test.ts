@@ -45,7 +45,7 @@ test('a sign-in survives closing and reopening the browser', async () => {
 
 test('a profile in use by another browser gives PROFILE_LOCKED', async () => {
   const profileDir = tempDataDir();
-  const owner = testBrowser(profileDir);
+  const owner = testBrowser(profileDir, undefined, 'chromium');
   await owner.open();
   const other = testBrowser(profileDir);
   expect(other.state()).toBe('locked');
@@ -56,6 +56,8 @@ test('a profile in use by another browser gives PROFILE_LOCKED', async () => {
   expect(owner.state()).toBe('open');
 
   await owner.close();
+  // On a busy computer, Chromium can take a while to exit.
+  await vi.waitFor(() => expect(other.state()).toBe('closed'), 15_000);
   await other.open();
   expect(other.state()).toBe('open');
 });
@@ -73,6 +75,14 @@ test('notices when the user closes the browser, and can open it again', async ()
   expect(browser.state()).toBe('closed');
   await browser.open();
   expect(browser.state()).toBe('open');
+});
+
+test('closes during a page load', async () => {
+  const browser = testBrowser(tempDataDir());
+  const page = await browser.open();
+  page.goto(url).catch(() => undefined);
+  await browser.close();
+  expect(browser.state()).toBe('closed');
 });
 
 test('names the install command when Chromium is missing', async () => {
