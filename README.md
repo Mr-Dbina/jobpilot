@@ -2,7 +2,7 @@
 
 Local web app that finds software and AI internships and junior roles, pre-fills applications and tracks them. It runs on `127.0.0.1` only, and nothing is submitted without your approval.
 
-Status: Phase 2 (Database). The database exists, but the API has only `GET /health` and the web app is a placeholder. The full plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
+Status: Phase 3 (Local guard, profile and browser). The API has the token guard, profile, CV upload, Q&A snippets, settings and the Chromium launcher. The web app is still a placeholder. The full plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Setup
 
@@ -11,6 +11,7 @@ Needs Node.js 24 and pnpm 12.
 ```bash
 pnpm install
 cp .env.example .env
+pnpm --filter @jobpilot/api exec playwright install chromium
 pnpm db:migrate
 pnpm dev
 ```
@@ -32,6 +33,16 @@ pnpm dev
 | `pnpm db:migrate`  | Create or update the database                                    |
 | `pnpm db:rollback` | Undo the last migration, or the last N with `pnpm db:rollback N` |
 | `pnpm db:backup`   | Save a copy of the database                                      |
+
+## API access
+
+Every `/api/v1` call needs an `X-Local-Token` header. `GET /boot` returns the token, which changes each time the API starts. In dev, Vite forwards `/boot`, `/health` and `/api` to the API.
+
+To upload a CV, send the PDF as the request body of `POST /api/v1/profile/cv`, with its URL-encoded name in `X-File-Name`. The limit is 5 MB.
+
+## Browser
+
+`POST /api/v1/browser/launch` with `{"portal":"kalibrr"}` opens a visible Chromium window. Sign in there yourself. The session stays in `BROWSER_PROFILE_DIR`, and JobPilot never stores a password. Stop the API with Ctrl+C so Chromium can save the session. In dev, the API restarts when its code changes, which closes the browser.
 
 ## Database
 

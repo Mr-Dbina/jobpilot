@@ -14,7 +14,7 @@
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
 | Version / Date | `0.3` · `2026-12-28` |
-| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation) and 2 (Database) built |
+| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 
@@ -124,10 +124,10 @@ All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health
 | — | GET | `/health` | Liveness only in Phase 1; SQLite check added in Phase 2 |
 | API-26 | GET | `/boot` | Returns `{ token }` to the SPA; see Token & stream transport below |
 | API-1..2 | GET/PUT | `/profile` | Read / update singleton candidate profile (`US-1`) |
-| API-3..4 | POST/GET | `/profile/cv` | Upload (`%PDF-`, ≤ 5 MB) & parse / stream active CV (`US-1`) |
+| API-3..4 | POST/GET | `/profile/cv` | Upload (`%PDF-`, ≤ 5 MB; raw PDF body, URL-encoded name in `X-File-Name`) / stream active CV (`US-1`). Parsing deferred (Doc 5.1) |
 | API-5..8 | CRUD | `/qa-snippets` (`/:id`) | Manage screening Q&A bank (`US-1`) |
 | API-9..10 | GET/PUT | `/settings` | Read / update default caps, delay, theme, notifications |
-| API-11..12 | POST/GET | `/browser/launch` · `/browser/status` | Open persistent Chromium for login (enabled portals only) / check lock & Claude CLI isolation (`US-2`) |
+| API-11..12 | POST/GET | `/browser/launch` · `/browser/status` | Open persistent Chromium for login (enabled portals only) / check lock & Claude CLI (`US-2`). Phase 3 checks presence and version; `isolation` stays `not_checked` until Phase 4 |
 | API-13..15 | POST/GET | `/runs` · `/runs/:id` | Start run with `mode: 'search_only' | 'prepare'` (max 1 active; rejects held portals and `linkedin` with `400 PORTAL_NOT_AUTOMATED`) / list / detail + steps (`US-3`, `US-9`) |
 | API-16 | GET | `/runs/:id/events` | SSE stream read with `fetch()`; `Last-Event-ID` replays missed `run_steps` (`step`, `run_status`, `needs_review`, `action_needed`, `heartbeat`, `done`) |
 | API-17 | POST | `/runs/:id/control` | `{ action: 'pause' | 'resume' | 'stop' }` (`US-3`, `US-6`) |
@@ -216,7 +216,7 @@ Claude returns exactly one action per call. The server re-validates it with the 
 | LinkedIn | **None.** Manual add only | User Agreement forbids "bots or other unauthorized automated methods to access the Services" and scraping software. Verified on linkedin.com | Prohibited |
 | JobStreet | **Held** (`OQ-1`) | Terms reported to forbid robots, screen scraping, scripts and bots without written consent, and to say the site is for individual human use. Read through search results only; the page returned `403` to a direct request, so wording is **unverified** | High, similar to LinkedIn |
 | Indeed PH | **Held** (`OQ-1`). Pre-fill must stay off in all cases | "Use of any automation, scripting, or bots to automate the Indeed Apply process outside of Indeed's official vendors and tooling is prohibited." Verified on ph.indeed.com/legal. No explicit clause on automated search was found, but `robots.txt` disallows job pages (`/viewjob`) | Pre-fill: prohibited. Search: unclear |
-| Kalibrr | **Enabled:** search + pre-fill | No jobseeker automation ban found. The Kalibrr Free section reserves the right to act on "automated extraction, scraping", and general terms forbid copying content without permission. `robots.txt` allows job pages. Verified on kalibrr.com/terms | Medium |
+| Kalibrr | **Enabled:** search + pre-fill | No jobseeker automation ban found. The Kalibrr Free section reserves the right to act on "automated extraction, scraping", and general terms forbid copying content without permission. `robots.txt` allows job pages. Verified on kalibrr.com/terms. On 2026-12-28 `/login` showed a Cloudflare challenge in the Playwright browser; other pages not checked | Medium |
 
 - One `PORTAL_POLICY` constant in `packages/shared` drives the UI, API validation and `BrowserManager` host allowlist. Held portals still accept manual adds.
 
@@ -257,7 +257,7 @@ Claude returns exactly one action per call. The server re-validates it with the 
 
 ### 6. Local Setup & Ops (`DEP-1..DEP-4`)
 ```bash
-pnpm install && cp .env.example .env && pnpm exec playwright install chromium
+pnpm install && cp .env.example .env && pnpm --filter @jobpilot/api exec playwright install chromium
 pnpm --filter @jobpilot/api db:migrate && pnpm build && pnpm start
 ```
 - `DEP-1` `/health` (liveness only until Phase 2 adds DB `SELECT 1`) · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`).

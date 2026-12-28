@@ -5,10 +5,18 @@ import { openDatabase } from './db/client.ts';
 try {
   const env = loadEnv(process.env);
   try {
-    await buildApp(env.LOG_LEVEL, openDatabase(env.DATA_DIR)).listen({
-      host: env.API_HOST,
-      port: env.API_PORT,
-    });
+    const db = openDatabase(env.DATA_DIR);
+    const app = buildApp(env, db);
+    // Closes Chromium normally, so it saves sign-ins to the profile.
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+      process.once(signal, () => {
+        void app.close().finally(() => {
+          db.$client.close();
+          process.exit();
+        });
+      });
+    }
+    await app.listen({ host: env.API_HOST, port: env.API_PORT });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
     throw new Error(

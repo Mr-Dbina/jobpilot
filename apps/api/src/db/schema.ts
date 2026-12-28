@@ -6,7 +6,11 @@ import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`;
 const createdAt = text('created_at').notNull().default(now);
-const updatedAt = text('updated_at').notNull().default(now);
+const updatedAt = text('updated_at')
+  .notNull()
+  .default(now)
+  // Runs in code on every Drizzle update, so no route can forget it.
+  .$onUpdate(() => new Date().toISOString());
 
 export const candidateProfile = sqliteTable('candidate_profile', {
   id: integer('id').primaryKey(),
