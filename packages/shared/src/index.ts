@@ -78,6 +78,131 @@ export const controlRunSchema = z.strictObject({
   action: z.enum(['pause', 'resume', 'stop']),
 });
 
+/** What the API sends for a run. */
+export type Run = {
+  id: string;
+  goal_prompt: string;
+  portals: string[];
+  mode: 'search_only' | 'prepare';
+  status:
+    | 'running'
+    | 'waiting_for_user'
+    | 'paused'
+    | 'completed'
+    | 'aborted'
+    | 'failed';
+  max_jobs: number;
+  max_steps_per_job: number;
+  jobs_found_count: number;
+  jobs_skipped_count: number;
+  pause_reason: string | null;
+  started_at: string;
+  ended_at: string | null;
+};
+
+export type RunStep = {
+  id: number;
+  step_number: number;
+  application_id: string | null;
+  action_type: string;
+  target_url: string | null;
+  detail_text: string;
+  status: 'ok' | 'warn' | 'error';
+  created_at: string;
+};
+
+export const applicationStatuses = [
+  'found',
+  'draft',
+  'needs_review',
+  'applied',
+  'interview',
+  'offer',
+  'rejected',
+  'skipped',
+  'failed',
+] as const;
+export type ApplicationStatus = (typeof applicationStatuses)[number];
+
+/** The other statuses belong to the agent. */
+export const userStatuses = [
+  'found',
+  'applied',
+  'interview',
+  'offer',
+  'rejected',
+  'skipped',
+] as const satisfies readonly ApplicationStatus[];
+
+const httpUrl = z.url({ protocol: /^https?$/ }).max(2000);
+const shortText = z.string().trim().max(1000);
+
+const applicationFields = z.strictObject({
+  company: shortText.min(1),
+  job_title: shortText.min(1),
+  location: shortText,
+  work_setup: shortText,
+  salary: shortText,
+  eligibility: shortText,
+  deadline: z.iso.date().nullable(),
+  required_skills: z.array(z.string().trim().min(1).max(80)).max(30),
+  status: z.enum(userStatuses),
+  interview_at: z.iso.datetime().nullable(),
+  interview_link: httpUrl.nullable(),
+  notes: z.string().trim().max(5000),
+});
+
+export const updateApplicationSchema = applicationFields
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, 'nothing to change');
+
+export const createApplicationSchema = applicationFields
+  .partial()
+  .required({ company: true, job_title: true })
+  .extend({ portal: portalSchema, external_url: httpUrl });
+
+export const applicationSorts = [
+  'updated_at',
+  'deadline',
+  'company',
+  'job_title',
+] as const;
+
+export const applicationQuerySchema = z.strictObject({
+  q: z.string().trim().max(200).default(''),
+  status: z.enum(applicationStatuses).optional(),
+  portal: portalSchema.optional(),
+  run_id: z.uuid().optional(),
+  sort: z.enum(applicationSorts).default('updated_at'),
+  page: z.coerce.number().int().min(1).default(1),
+  page_size: z.coerce.number().int().min(1).max(100).default(25),
+});
+
+export type Application = {
+  id: string;
+  run_id: string | null;
+  portal: z.infer<typeof portalSchema>;
+  external_url: string;
+  company: string;
+  job_title: string;
+  location: string;
+  work_setup: string;
+  salary: string;
+  eligibility: string;
+  deadline: string | null;
+  required_skills: string[];
+  status: ApplicationStatus;
+  is_manual: boolean;
+  interview_at: string | null;
+  interview_link: string | null;
+  notes: string;
+  applied_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ApplicationPage = { items: Application[]; total: number };
+
 const reason = z.string().max(200);
 /** Playwright adds the f part after the first page load. */
 const ref = z.string().regex(/^(f[0-9]{1,5})?e[0-9]{1,5}$/);
@@ -146,4 +271,6 @@ export type BrowserStatus = {
   browser: BrowserState;
   chromium: { installed: boolean; install_command: string };
   claude: ClaudeStatus;
+  /** True when runs search the local test portal, so openings are made up. */
+  test_portal: boolean;
 };

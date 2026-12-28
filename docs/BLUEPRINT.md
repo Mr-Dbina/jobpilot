@@ -14,7 +14,7 @@
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
 | Version / Date | `0.3` · `2026-12-28` |
-| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet |
+| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `API-18..22`, `pnpm demo`) built, dark theme only, no CSV export or mode switch |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 

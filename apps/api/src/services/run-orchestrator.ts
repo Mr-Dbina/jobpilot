@@ -9,7 +9,7 @@ import {
   type ClaudeStatus,
   type StartRun,
 } from '@jobpilot/shared';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Page } from 'playwright';
 import type { BrowserManager } from '../browser/browser-manager.ts';
@@ -556,7 +556,8 @@ export class RunOrchestrator {
     if (
       existing.status !== 'found' ||
       existing.isManual ||
-      existing.runId === run.id
+      existing.runId === run.id ||
+      this.#wasEdited(existing)
     ) {
       this.#count(run, 'jobsSkippedCount');
       return undefined;
@@ -570,12 +571,25 @@ export class RunOrchestrator {
     return existing.id;
   }
 
+  /** Each save by the agent logs a step, so a later change is the user's. */
+  #wasEdited({ id, updatedAt }: typeof applications.$inferSelect) {
+    const step = this.#db
+      .select({ createdAt: runSteps.createdAt })
+      .from(runSteps)
+      .where(eq(runSteps.applicationId, id))
+      .orderBy(desc(runSteps.id))
+      .get();
+    // Node and SQLite clocks can differ by some milliseconds.
+    return !step || Date.parse(updatedAt) - Date.parse(step.createdAt) > 1000;
+  }
+
   #count(run: ActiveRun, column: 'jobsFoundCount' | 'jobsSkippedCount') {
     this.#db
       .update(agentRuns)
       .set({ [column]: sql`${agentRuns[column]} + 1` })
       .where(eq(agentRuns.id, run.id))
       .run();
+    this.#emit(run, { event: 'run_status', data: this.read(run.id) });
   }
 
   #logStep(run: ActiveRun, entry: StepLog) {

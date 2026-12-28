@@ -10,6 +10,7 @@ import type { Db } from './db/client.ts';
 import { AppError } from './errors.ts';
 import { addGuard } from './guard.ts';
 import { testPortalAdapter } from './portals/adapter.ts';
+import { applicationRoutes } from './routes/applications.ts';
 import { browserRoutes } from './routes/browser.ts';
 import { profileRoutes } from './routes/profile.ts';
 import { snippetRoutes } from './routes/qa-snippets.ts';
@@ -106,8 +107,15 @@ export function buildApp(
       profileRoutes(api, db, env.DATA_DIR);
       snippetRoutes(api, db);
       settingsRoutes(api, db);
-      browserRoutes(api, browser, claude, runs);
+      browserRoutes(
+        api,
+        browser,
+        claude,
+        runs,
+        env.TEST_PORTAL_ORIGIN !== undefined,
+      );
       runRoutes(api, db, runs);
+      applicationRoutes(api, db);
       done();
     },
     { prefix: '/api/v1' },

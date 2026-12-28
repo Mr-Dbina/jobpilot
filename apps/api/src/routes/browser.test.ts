@@ -31,6 +31,14 @@ test('launch opens the browser and status reports it', async () => {
   });
 });
 
+test('status says when runs use the test portal', async () => {
+  expect(await status(await testApp())).toMatchObject({ test_portal: false });
+  const TEST_PORTAL_ORIGIN = 'http://127.0.0.1:4100';
+  expect(await status(await testApp({ TEST_PORTAL_ORIGIN }))).toMatchObject({
+    test_portal: true,
+  });
+});
+
 test.each(['linkedin', 'indeed_ph', 'jobstreet'])(
   'launch refuses %s and starts no browser',
   async (portal) => {

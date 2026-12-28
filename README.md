@@ -2,7 +2,21 @@
 
 Local web app that finds software and AI internships and junior roles, pre-fills applications and tracks them. It runs on `127.0.0.1` only, and nothing is submitted without your approval.
 
-Status: Phase 4a (search-only agent). The API has the token guard, profile, CV upload, Q&A snippets, settings, the Chromium launcher and search runs on a local test portal. Real portals are not connected yet. The web app is still a placeholder. The full plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
+Status: Phase 6a (first demo). The web app has the run console and the applications tracker. Search runs work on a local test portal. Real portals, form pre-fill, the review queue, and the profile and settings screens are not built yet. The full plan is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
+
+## Demo
+
+Needs the setup below and the Claude Code CLI, signed in. Each step of a run is one Claude call.
+
+```bash
+pnpm demo
+```
+
+1. Open http://127.0.0.1:5174.
+2. Pick "Find 5 software internships", set Max openings to 5 and select **Start run**. A Chromium window opens and the steps appear in the live feed. It takes about 2 to 3 minutes.
+3. Open **Applications**, select a job, set it to Interview with a date and save.
+
+The command starts the web app, the API and a made-up job site. Every opening from that site is marked "Test portal (demo)". The demo has its own ports and keeps its database and browser profile in `demo-data/`, so it never reads or changes your real data. To start again from empty, stop the demo and delete `demo-data/`.
 
 ## Setup
 
@@ -24,6 +38,7 @@ pnpm dev
 | Command            | Purpose                                                          |
 | ------------------ | ---------------------------------------------------------------- |
 | `pnpm dev`         | Run web and API with reload                                      |
+| `pnpm demo`        | Run the web app, API and test portal on separate demo data       |
 | `pnpm start`       | Run the API only                                                 |
 | `pnpm build`       | Build the web app                                                |
 | `pnpm typecheck`   | Check types                                                      |
@@ -52,7 +67,7 @@ A run searches the test portal, asks Claude for one action at a time, and saves 
 1. Run `pnpm test-portal` in its own terminal.
 2. Set `TEST_PORTAL_ORIGIN=http://127.0.0.1:4100` in `.env` and start the API.
 3. Send `POST /api/v1/runs` with `{"goal_prompt":"Find 5 software internships","mode":"search_only","portals":["kalibrr"]}`.
-4. Follow `GET /api/v1/runs/:id/events`, a server-sent event stream. To get only missed steps after a drop, send the last id as `Last-Event-ID`.
+4. Follow the run in the web app, or `GET /api/v1/runs/:id/events`, a server-sent event stream. To get only missed steps after a drop, send the last id as `Last-Event-ID`.
 5. Send `{"action":"pause"}`, `resume` or `stop` to `POST /api/v1/runs/:id/control`.
 
 The test portal stands in for Kalibrr, so its openings are saved as `kalibrr` with `127.0.0.1` links. Use a separate `DATA_DIR` to keep them out of your own database.

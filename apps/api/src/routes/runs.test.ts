@@ -229,6 +229,24 @@ test('the same opening is saved once per run and refreshed by a later run', asyn
   expect(rows(setup)).toMatchObject([{ runId: second, status: 'applied' }]);
 });
 
+test('a later run keeps an opening that the user edited', async () => {
+  const setup = await setUp([search, ...save(1), finish]);
+  const first = await start(setup);
+  await waitForStatus(setup, first, 'completed');
+  setup.db
+    .update(applications)
+    .set({
+      salary: 'PHP 9,000',
+      updatedAt: new Date(Date.now() + 5000).toISOString(),
+    })
+    .run();
+
+  setup.claude.prompts.length = 0;
+  const run = await waitForStatus(setup, await start(setup), 'completed');
+  expect(actions(run)).toContain('duplicate_skip');
+  expect(rows(setup)).toMatchObject([{ runId: first, salary: 'PHP 9,000' }]);
+});
+
 test('refuses bad targets and goes on', async () => {
   const setup = await setUp([
     search,

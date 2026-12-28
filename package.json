@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "demo": "pnpm --filter @jobpilot/api demo",
     "build": "pnpm --filter @jobpilot/web build",
     "start": "pnpm --filter @jobpilot/api start",
     "typecheck": "tsc -p packages/shared && tsc -p apps/api && tsc -p apps/web",

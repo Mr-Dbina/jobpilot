@@ -18,6 +18,7 @@ export function browserRoutes(
   browser: BrowserManager,
   claude: Pick<ClaudeCli, 'status'>,
   runs: RunOrchestrator,
+  testPortal: boolean,
 ) {
   app.post('/browser/launch', async (request) => {
     const policy = PORTAL_POLICY[launchSchema.parse(request.body).portal];
@@ -54,6 +55,7 @@ export function browserRoutes(
         install_command: installCommand,
       },
       claude: await claude.status(),
+      test_portal: testPortal,
     }),
   );
 }

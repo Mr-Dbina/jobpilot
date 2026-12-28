@@ -1,4 +1,9 @@
-import { controlRunSchema, startRunSchema } from '@jobpilot/shared';
+import {
+  controlRunSchema,
+  startRunSchema,
+  type Run as RunView,
+  type RunStep,
+} from '@jobpilot/shared';
 import { and, asc, desc, eq, gt } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -13,7 +18,7 @@ import type {
 
 const heartbeatMs = 15_000;
 
-const runView = (run: Run) => ({
+const runView = (run: Run): RunView => ({
   id: run.id,
   goal_prompt: run.goalPrompt,
   portals: JSON.parse(run.portalsJson) as string[],
@@ -28,7 +33,7 @@ const runView = (run: Run) => ({
   ended_at: run.endedAt,
 });
 
-const stepView = (step: typeof runSteps.$inferSelect) => ({
+const stepView = (step: typeof runSteps.$inferSelect): RunStep => ({
   id: step.id,
   step_number: step.stepNumber,
   application_id: step.applicationId,
