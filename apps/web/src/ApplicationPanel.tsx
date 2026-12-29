@@ -1,4 +1,5 @@
 import {
+  maxDescription,
   PORTAL_POLICY,
   userStatuses,
   type Application,
@@ -13,6 +14,15 @@ import {
 import { api, messageOf } from './api.ts';
 import { label, portalName, safeUrl, toLocalInput } from './format.ts';
 import { Notice } from './icon.tsx';
+import { JobKit } from './JobKit.tsx';
+
+export const webLink = {
+  type: 'url',
+  pattern: '[Hh][Tt][Tt][Pp][Ss]?://.+',
+  title: 'A link that starts with http:// or https://',
+  placeholder: 'https://',
+  maxLength: 2000,
+};
 
 /** Field texts as the form shows them. */
 const formValues = (row?: Application): Record<string, string> => ({
@@ -30,6 +40,8 @@ const formValues = (row?: Application): Record<string, string> => ({
   eligibility: row?.eligibility ?? '',
   required_skills: row?.required_skills.join(', ') ?? '',
   notes: row?.notes ?? '',
+  follow_up_on: row?.follow_up_on ?? '',
+  job_description: row?.job_description.replace(/\r\n?/g, '\n') ?? '',
 });
 
 function toApi(name: string, value: string) {
@@ -40,16 +52,24 @@ function toApi(name: string, value: string) {
       .filter(Boolean);
   }
   if (name === 'interview_at' && value) return new Date(value).toISOString();
-  const nullable = ['deadline', 'interview_at', 'interview_link'];
+  const nullable = [
+    'deadline',
+    'follow_up_on',
+    'interview_at',
+    'interview_link',
+  ];
   return nullable.includes(name) && !value ? null : value;
 }
 
 /** Slide-over to edit a row, or to add one when `row` is missing. */
 export function ApplicationPanel({
   row,
+  draftNow = false,
   onClose,
 }: {
   row: Application | undefined;
+  /** Asks Claude for a cover note as soon as the panel opens. */
+  draftNow?: boolean;
   /** `done` says what was saved. Empty when nothing was. */
   onClose: (done?: string) => void;
 }) {
@@ -58,6 +78,7 @@ export function ApplicationPanel({
   const [start] = useState(() => formValues(row));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [drafted, setDrafted] = useState(false);
   const link = safeUrl(row?.external_url ?? null);
 
   // The browser keeps focus inside, closes on Escape and restores the focus.
@@ -67,13 +88,17 @@ export function ApplicationPanel({
     return () => element?.close();
   }, []);
 
+  // FormData turns every line break into \r\n.
   const changes = () =>
-    [...new FormData(form.current!)].filter(
-      (entry): entry is [string, string] => entry[1] !== start[entry[0]],
-    );
+    [...new FormData(form.current!)]
+      .filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      )
+      .map(([name, value]) => [name, value.replaceAll('\r\n', '\n')])
+      .filter(([name, value]) => value !== start[name]);
   const close = () => {
     if (changes().length === 0 || window.confirm('Discard your changes?')) {
-      onClose();
+      onClose(drafted ? 'Cover note drafted.' : undefined);
     }
   };
 
@@ -92,7 +117,7 @@ export function ApplicationPanel({
   const save = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const entries = changes();
-    if (row && entries.length === 0) return onClose();
+    if (row && entries.length === 0) return close();
     const json = Object.fromEntries(
       entries.map(([name, value]) => [name, toApi(name, value)]),
     );
@@ -128,13 +153,6 @@ export function ApplicationPanel({
       />
     </Field>
   );
-  const web = {
-    type: 'url',
-    pattern: '[Hh][Tt][Tt][Pp][Ss]?://.+',
-    title: 'A link that starts with http:// or https://',
-    placeholder: 'https://',
-    maxLength: 2000,
-  };
 
   return (
     <dialog
@@ -172,10 +190,23 @@ export function ApplicationPanel({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
+          {row && (
+            <JobKit
+              row={row}
+              draftNow={draftNow}
+              hasChanges={() => changes().length > 0}
+              onDrafted={() => setDrafted(true)}
+            />
+          )}
           {!row && (
             <>
               <Field name="portal" text="Portal">
-                <select id="portal" name="portal" className="field">
+                <select
+                  id="portal"
+                  name="portal"
+                  className="field"
+                  defaultValue={start.portal}
+                >
                   {Object.entries(PORTAL_POLICY)
                     .reverse()
                     .map(([key, { name }]) => (
@@ -185,7 +216,10 @@ export function ApplicationPanel({
                     ))}
                 </select>
               </Field>
-              {input('external_url', 'Job link', { ...web, required: true })}
+              {input('external_url', 'Job link', {
+                ...webLink,
+                required: true,
+              })}
             </>
           )}
           {input('job_title', 'Job title', { required: true })}
@@ -208,11 +242,12 @@ export function ApplicationPanel({
             {input('interview_at', 'Interview date and time', {
               type: 'datetime-local',
             })}
-            {input('interview_link', 'Interview link', web)}
+            {input('interview_link', 'Interview link', webLink)}
             {input('location', 'Location')}
             {input('work_setup', 'Work setup')}
             {input('salary', 'Salary')}
             {input('deadline', 'Deadline', { type: 'date' })}
+            {input('follow_up_on', 'Follow up on', { type: 'date' })}
           </div>
           {input('eligibility', 'Eligibility')}
           {input('required_skills', 'Skills, separated by commas', {
@@ -226,6 +261,16 @@ export function ApplicationPanel({
               className="field"
               maxLength={5000}
               defaultValue={start.notes}
+            />
+          </Field>
+          <Field name="job_description" text="Job description">
+            <textarea
+              id="job_description"
+              name="job_description"
+              rows={6}
+              className="field"
+              maxLength={maxDescription}
+              defaultValue={start.job_description}
             />
           </Field>
         </div>
@@ -261,7 +306,7 @@ export function ApplicationPanel({
   );
 }
 
-const Field = ({
+export const Field = ({
   name,
   text,
   children,

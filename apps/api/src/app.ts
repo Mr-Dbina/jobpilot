@@ -12,10 +12,12 @@ import { addGuard } from './guard.ts';
 import { testPortalAdapter } from './portals/adapter.ts';
 import { applicationRoutes } from './routes/applications.ts';
 import { browserRoutes } from './routes/browser.ts';
+import { jobRoutes } from './routes/jobs.ts';
 import { profileRoutes } from './routes/profile.ts';
 import { snippetRoutes } from './routes/qa-snippets.ts';
 import { runRoutes } from './routes/runs.ts';
 import { settingsRoutes } from './routes/settings.ts';
+import { fetchPublicJson, type FetchJson } from './services/fetch-json.ts';
 import { FormReview } from './services/form-review.ts';
 import { RunLog } from './services/run-log.ts';
 import {
@@ -36,6 +38,7 @@ export function buildApp(
   browser = new BrowserManager(env.BROWSER_PROFILE_DIR),
   claude: Claude = new ClaudeCli(env.CLAUDE_CLI_BIN, env.CLAUDE_MODEL),
   actionDelay?: ActionDelay,
+  fetchJson: FetchJson = fetchPublicJson,
 ) {
   const app = Fastify({ logger: loggerOptions(env.LOG_LEVEL) });
   const adapter = env.TEST_PORTAL_ORIGIN
@@ -96,6 +99,12 @@ export function buildApp(
   });
   // Ends the event streams, which would otherwise keep the server open.
   app.addHook('preClose', () => runs.close());
+  // Ends a running sync or draft, which would otherwise hold up the exit.
+  const closing = new AbortController();
+  app.addHook('preClose', (done) => {
+    closing.abort();
+    done();
+  });
   app.addHook('onClose', () => browser.close());
 
   const checkToken = addGuard(app, env);
@@ -123,7 +132,8 @@ export function buildApp(
       settingsRoutes(api, db);
       browserRoutes(api, browser, claude, runs, env.TEST_PORTAL_ORIGIN);
       runRoutes(api, db, runs, runLog);
-      applicationRoutes(api, db, forms);
+      applicationRoutes(api, db, forms, claude, closing.signal);
+      jobRoutes(api, db, fetchJson, closing.signal);
       done();
     },
     { prefix: '/api/v1' },

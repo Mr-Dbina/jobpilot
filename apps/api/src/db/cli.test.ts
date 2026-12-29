@@ -56,7 +56,7 @@ test('backup saves a manual backup', () => {
 
 test('rollback undoes the given number of migrations', () => {
   expect(runCli(migratedDataDir(), 'rollback', '2').stdout).toBe(
-    'Rolled back: 0006_review\nRolled back: 0005_seed_singletons\n',
+    'Rolled back: 0007_real_jobs\nRolled back: 0006_review\n',
   );
 });
 

@@ -7,6 +7,7 @@ import { BrowserManager } from './browser/browser-manager.ts';
 import type { Env } from './config/env.ts';
 import { migrate } from './db/migrate.ts';
 import { tempDatabase, tempDataDir } from './db/test-database.ts';
+import type { FetchJson } from './services/fetch-json.ts';
 import type { ActionDelay, Claude } from './services/run-orchestrator.ts';
 
 export function testEnv(dataDir: string): Env {
@@ -66,13 +67,15 @@ export async function testApp(
   overrides: Partial<Env> = {},
   claude?: Claude,
   actionDelay?: ActionDelay,
+  fetchJson: FetchJson = () =>
+    Promise.reject(new Error('Tests must not use the network.')),
 ) {
   const dataDir = tempDataDir();
   const db = tempDatabase(dataDir);
   migrate(db, dataDir);
   const env = { ...testEnv(dataDir), ...overrides };
   const browser = testBrowser(env.BROWSER_PROFILE_DIR, env.TEST_PORTAL_ORIGIN);
-  const app = buildApp(env, db, browser, claude, actionDelay);
+  const app = buildApp(env, db, browser, claude, actionDelay, fetchJson);
   onTestFinished(() => app.close());
   const headers = { host, 'x-local-token': await fetchToken(app) };
   return { app, db, browser, dataDir, headers };

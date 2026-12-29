@@ -12,6 +12,7 @@ import { applications } from './db/schema.ts';
 import { tempDatabase, tempDataDir } from './db/test-database.ts';
 import { seedDemo } from './demo-data.ts';
 import { jobs, startTestPortal } from './portals/test-portal.ts';
+import type { FetchJson } from './services/fetch-json.ts';
 import type { Claude } from './services/run-orchestrator.ts';
 import { testBrowser, testEnv } from './test-app.ts';
 
@@ -100,6 +101,8 @@ function scriptedClaude() {
 
 export async function setUp(
   prepares?: (site: Awaited<ReturnType<typeof startTestPortal>>) => Claude,
+  fetchJson: FetchJson = () =>
+    Promise.reject(new Error('Tests must not use the network.')),
 ) {
   const dataDir = tempDataDir();
   const db = tempDatabase(dataDir);
@@ -122,6 +125,7 @@ export async function setUp(
       agentBrowser,
       prepares?.(site) ?? claude,
       () => Promise.resolve(),
+      fetchJson,
     );
     onTestFinished(() => app.close());
     await app.listen({ host: env.API_HOST, port: apiPort });

@@ -38,8 +38,23 @@ export type Claude = {
     question?: ClaudeQuestion,
   ) => Promise<unknown>;
 };
-/** step: what to do next. form: which saved answer goes in which field. */
-export type ClaudeQuestion = 'step' | 'form';
+/**
+ * step: what to do next. form: which saved answer goes in which field.
+ * kit: how a saved job fits, and a cover note for it.
+ */
+export type ClaudeQuestion = 'step' | 'form' | 'kit';
+
+/** Refuses to use a Claude CLI that has tools, MCP servers or hooks. */
+export async function requireIsolated(claude: Claude) {
+  const { isolation, message } = await claude.checkIsolation();
+  if (isolation === 'isolated') return;
+  throw new AppError(
+    503,
+    isolation === 'not_isolated' ? 'CLAUDE_NOT_ISOLATED' : 'CLAUDE_UNAVAILABLE',
+    message ?? 'The Claude CLI isolation check did not pass.',
+  );
+}
+
 export type ActionDelay = (ms: number, signal: AbortSignal) => Promise<unknown>;
 
 const activeStatuses = ['running', 'waiting_for_user', 'paused'] as const;
@@ -155,16 +170,7 @@ export class RunOrchestrator {
       );
     }
     this.#refuseSecondRun();
-    const claude = await this.#claude.checkIsolation();
-    if (claude.isolation !== 'isolated') {
-      throw new AppError(
-        503,
-        claude.isolation === 'not_isolated'
-          ? 'CLAUDE_NOT_ISOLATED'
-          : 'CLAUDE_UNAVAILABLE',
-        claude.message ?? 'The Claude CLI isolation check did not pass.',
-      );
-    }
+    await requireIsolated(this.#claude);
     // Checked again: another start may have finished during the check.
     this.#refuseSecondRun();
 

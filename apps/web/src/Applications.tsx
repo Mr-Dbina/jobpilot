@@ -357,6 +357,11 @@ function Table({
                       {formatDateTime(row.interview_at)}
                     </p>
                   )}
+                  {row.follow_up_on && (
+                    <p className="mt-1.5 text-xs text-muted">
+                      Follow up {formatDate(row.follow_up_on)}
+                    </p>
+                  )}
                 </td>
                 <td className="hidden sm:table-cell">
                   {link ? (

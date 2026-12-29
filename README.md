@@ -1,12 +1,38 @@
 # JobPilot PH
 
-A local web app that finds software and AI internships and junior roles in the Philippines, fills in the application forms and tracks them. Claude drives a visible Chromium window. Nothing is submitted until you approve it.
+A local web app that finds software and AI internships and junior roles in the Philippines, helps you apply and tracks your applications. It has two modes:
 
-> **Status: portfolio demo.** Everything shown here runs on a made-up job site on your own computer. Live job portals are untested, and the app has no adapter for one. Runs are refused unless the local test portal is set.
+| Mode                                  | Jobs                                                   | Who applies                                                                                     |
+| ------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| **Real job discovery and tracker**    | Real ones, from public job feeds or pasted by you      | You, in your own browser. JobPilot drafts a cover note and answers to copy                      |
+| **Local test-portal automation demo** | Made-up ones, on a job site that runs on your computer | The agent fills in the forms in a visible Chromium window. Nothing is sent until you approve it |
+
+> **Status.** The form-filling agent is a portfolio demo. It is untested on live job portals and has no adapter for one, and its runs are refused unless the local test portal is set. On real sites, JobPilot never signs in, fills in a form or submits.
 
 ![Review queue with a filled form, where each answer came from, and the Approve button](docs/screenshots/review-queue.png)
 
-## What it does
+## Real job discovery and tracker
+
+Open **Real jobs** in the web app.
+
+**From public job feeds.** Greenhouse, Lever and Ashby publish the openings of each company as open JSON feeds.
+
+1. Add a company by its name on the job board, such as `gitlab` for `job-boards.greenhouse.io/gitlab`. The watchlist holds up to 30.
+2. Select **Sync jobs**. JobPilot reads one feed a second, keeps one row per opening and removes closed ones.
+3. Filter by level, topic, place and match score. Any chosen level and any chosen topic must match.
+4. **Open listing** opens the real page in a new tab. **Save** puts the job in the tracker.
+
+**From JobStreet, Kalibrr, LinkedIn and Indeed.** Paste the link, title, company, location and description under **Add real job**. JobPilot never opens the link.
+
+**Fit and cover note.** For a saved job with a description, Claude lists the required skills, scores the fit, names mismatches and missing skills, and drafts a cover note and answers. Each has a copy button. This is one Claude call on your account, or two if the first answer is not valid. Check every claim before you use a text.
+
+**Tracker.** Saved, Preparing, Applied, Interview, then Offer or Rejected, with notes and a follow-up date.
+
+The match score in the list uses no Claude call: up to 60 points for the skills of your profile that the post names, 25 for an early-career title and 15 for the place. Both scores need [your profile](#prepare-runs).
+
+After an update from an older version, run `pnpm db:migrate` first. It saves a backup.
+
+## Local test-portal automation demo
 
 1. You type a goal, such as "Prepare 3 junior developer applications".
 2. The agent searches, opens jobs that fit and saves them. Missing facts, such as salary, stay empty.
@@ -24,6 +50,7 @@ A 90-second walkthrough script is in [docs/DEMO.md](docs/DEMO.md).
 
 ```mermaid
 flowchart LR
+  feeds[Greenhouse, Lever, Ashby<br/>public feeds] -->|read only| api
   user([You]) --> web[React web app<br/>127.0.0.1]
   web -->|REST and event stream<br/>with a token| api[Fastify API<br/>127.0.0.1]
   api --> db[(SQLite)]
@@ -49,24 +76,29 @@ Claude is a function here: page text in, one action out. It holds no browser, no
 
 A job page is untrusted text, and one could tell the agent to press Submit. So the rules sit in code that Claude cannot reach.
 
-| Rule                                                                                                           | Checked by                                                                                                                         |
-| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| The portal gets no write before you approve, even when a page says "click submit"                              | [review.test.ts](apps/api/src/routes/review.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                             |
-| An approval lets one request through, once, from that tab to that address                                      | [submit-gate.test.ts](apps/api/src/browser/submit-gate.test.ts)                                                                    |
-| If the form changed after your review, nothing is sent and you review it again                                 | [review.test.ts](apps/api/src/routes/review.test.ts)                                                                               |
-| WebSocket, WebRTC, WebTransport, shared workers, `fetchLater` and FedCM cannot carry data out                  | [write-gate.test.ts](apps/api/src/browser/write-gate.test.ts), [side-channels.test.ts](apps/api/src/browser/side-channels.test.ts) |
-| Claude runs with no tools, MCP servers or hooks. Every call is checked, and runs stop if that fails            | [claude-cli.test.ts](apps/api/src/browser/claude-cli.test.ts)                                                                      |
-| Claude never sees the email, phone and answers you saved, only their names. The goal you type is sent as it is | [review.test.ts](apps/api/src/routes/review.test.ts), [sanitize.test.ts](apps/api/src/browser/sanitize.test.ts)                    |
-| Every API route needs a token that is new at each start, and foreign `Host` and `Origin` values are refused    | [guard.test.ts](apps/api/src/guard.test.ts)                                                                                        |
-| Other local pages cannot read your files through the web server or put the app in a frame                      | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                              |
-| A CV must be a real PDF of at most 5 MB. The sixth upload in a minute gets a 429                               | [profile.test.ts](apps/api/src/routes/profile.test.ts)                                                                             |
-| Run starts are limited to 60 a minute, and each run has job, step and repeat limits                            | [rate-limit.test.ts](apps/api/src/rate-limit.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                            |
+| Rule                                                                                                                                                                                                                                           | Checked by                                                                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The portal gets no write before you approve, even when a page says "click submit"                                                                                                                                                              | [review.test.ts](apps/api/src/routes/review.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                                                                  |
+| An approval lets one request through, once, from that tab to that address                                                                                                                                                                      | [submit-gate.test.ts](apps/api/src/browser/submit-gate.test.ts)                                                                                                         |
+| If the form changed after your review, nothing is sent and you review it again                                                                                                                                                                 | [review.test.ts](apps/api/src/routes/review.test.ts)                                                                                                                    |
+| WebSocket, WebRTC, WebTransport, shared workers, `fetchLater` and FedCM cannot carry data out                                                                                                                                                  | [write-gate.test.ts](apps/api/src/browser/write-gate.test.ts), [side-channels.test.ts](apps/api/src/browser/side-channels.test.ts)                                      |
+| Claude runs with no tools, MCP servers or hooks. Every call is checked, and runs stop if that fails                                                                                                                                            | [claude-cli.test.ts](apps/api/src/browser/claude-cli.test.ts)                                                                                                           |
+| Claude never sees the email, phone and answers you saved, only their names. The goal you type is sent as it is. For a cover note, it gets your summary, skills, place, internship hours and CV text, with your name, email and phone taken out | [job-kit.test.ts](apps/api/src/routes/job-kit.test.ts), [review.test.ts](apps/api/src/routes/review.test.ts), [sanitize.test.ts](apps/api/src/browser/sanitize.test.ts) |
+| JobPilot sends its own requests to three job feed hosts only, over HTTPS. Redirects and names that resolve to a private address are refused                                                                                                    | [fetch-json.test.ts](apps/api/src/services/fetch-json.test.ts)                                                                                                          |
+| Job posts are untrusted text. They are shown as text, never as HTML, and only `http` and `https` links are kept                                                                                                                                | [web-jobs.test.ts](apps/api/src/web-jobs.test.ts), [job-feeds.test.ts](apps/api/src/services/job-feeds.test.ts)                                                         |
+| Every API route needs a token that is new at each start, and foreign `Host` and `Origin` values are refused                                                                                                                                    | [guard.test.ts](apps/api/src/guard.test.ts)                                                                                                                             |
+| Other local pages cannot read your files through the web server or put the app in a frame                                                                                                                                                      | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                                                                   |
+| A CV must be a real PDF of at most 5 MB. The sixth upload in a minute gets a 429                                                                                                                                                               | [profile.test.ts](apps/api/src/routes/profile.test.ts)                                                                                                                  |
+| Run starts are limited to 60 a minute, and each run has job, step and repeat limits                                                                                                                                                            | [rate-limit.test.ts](apps/api/src/rate-limit.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                                                                 |
 
-LinkedIn, Indeed and JobStreet are manual entry only. The API refuses to automate them.
+LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. The API refuses to open them in the agent's browser. Kalibrr is replaced by the test portal in every run.
 
 ### Known limits
 
-- **Live portals are untested.** The only contact with one was a Kalibrr sign-in page, which showed a Cloudflare check.
+- **Job feeds cover some companies only.** You must know which company uses which job board. Many employers in the Philippines use none of the three.
+- **Places are read from the text.** A bare "Remote" often means one country, so it does not count as worldwide. Read the listing.
+- **Claude can be wrong, and a job post can try to steer it.** It has no tools, so the worst case is a bad text. Read it before you copy it.
+- **Live portals are untested by the agent.** The only contact with one was a Kalibrr sign-in page, which showed a Cloudflare check.
 - **Tabs of the same site can talk to each other.** A filled form cannot send anything itself, but its page could hand text to the agent's tab through a cookie or a message, and that tab may load it in a `GET`. This was reproduced, and it must be fixed before a live portal is added.
 - **A page that floods the network while its tab closes can get a request out.** Normal send-on-close code is blocked. In a stress test with a request every millisecond, some closes let one or two through.
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
@@ -132,9 +164,20 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-344 tests, about 2 minutes on a laptop with 8 GB of memory. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2026-12-28.
+462 tests, about 2 minutes on a laptop with 8 GB of memory. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2026-12-28.
 
 ## Reference
+
+### Real jobs API
+
+| Route                        | Purpose                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `GET`, `POST /watchlist`     | List the companies, or add `{"source":"lever","slug":"name"}`            |
+| `DELETE /watchlist/:id`      | Remove a company and its found openings                                  |
+| `POST /jobs/sync`            | Read every feed once. One at a time, 5 a minute                          |
+| `GET /jobs`                  | `keywords`, `places` (comma-separated), `min_score`, `page`, `page_size` |
+| `POST /applications`         | Save a job. `job_description` holds up to 20,000 characters              |
+| `POST /applications/:id/kit` | Draft the fit, cover note and answers with Claude. 10 a minute           |
 
 ### API access
 

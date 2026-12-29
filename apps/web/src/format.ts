@@ -16,7 +16,9 @@ export const portalName = (row: Application) =>
 
 /** "waiting_for_user" to "Waiting for user" */
 export const label = (value: string) =>
-  value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ');
+  value === 'found'
+    ? 'Saved'
+    : value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
 /** A plain date must not move to the day before in another time zone. */
 export const formatDate = (date: string) =>

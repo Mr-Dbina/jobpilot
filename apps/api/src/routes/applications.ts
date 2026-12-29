@@ -9,6 +9,7 @@ import {
   type Application,
   type ApplicationPage,
   type FilledField,
+  type JobKit,
 } from '@jobpilot/shared';
 import { and, asc, count, desc, eq, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -16,7 +17,10 @@ import { z } from 'zod';
 import type { Db } from '../db/client.ts';
 import { applications } from '../db/schema.ts';
 import { AppError, ok } from '../errors.ts';
+import { rateLimit } from '../rate-limit.ts';
 import type { FormReview } from '../services/form-review.ts';
+import { draftKit } from '../services/job-kit.ts';
+import type { Claude } from '../services/run-orchestrator.ts';
 
 type Row = typeof applications.$inferSelect;
 
@@ -40,6 +44,9 @@ const view = (row: Row): Application => ({
   interview_link: row.interviewLink,
   notes: row.notes,
   applied_at: row.appliedAt,
+  follow_up_on: row.followUpOn,
+  job_description: row.jobDescription,
+  kit: row.kitJson === null ? null : (JSON.parse(row.kitJson) as JobKit),
   filled_fields: JSON.parse(row.filledFieldsJson) as FilledField[],
   form_target: row.formTarget,
   review_error: row.reviewError,
@@ -63,6 +70,8 @@ const columns = (input: z.infer<typeof updateApplicationSchema>) => ({
   interviewAt: input.interview_at,
   interviewLink: input.interview_link,
   notes: input.notes,
+  followUpOn: input.follow_up_on,
+  jobDescription: input.job_description,
 });
 
 const noCase = (column: typeof applications.company) =>
@@ -79,7 +88,10 @@ export function applicationRoutes(
   app: FastifyInstance,
   db: Db,
   forms: FormReview,
+  claude: Claude,
+  closing: AbortSignal,
 ) {
+  const drafting = new Set<string>();
   const idOf = (params: unknown) => z.object({ id: z.uuid() }).parse(params).id;
 
   function read(id: string) {
@@ -210,6 +222,49 @@ export function applicationRoutes(
     forms.deleteScreenshot(row);
     return ok(view(row));
   });
+
+  /** Asks Claude for the fit, a cover note and answers. Sends nothing. */
+  app.post(
+    '/applications/:id/kit',
+    { onRequest: rateLimit(10) },
+    async (request) => {
+      const row = read(idOf(request.params));
+      if (!row.jobDescription) {
+        throw new AppError(
+          409,
+          'NO_DESCRIPTION',
+          'Paste the job description and save it first.',
+        );
+      }
+      if (drafting.has(row.id)) {
+        throw new AppError(
+          409,
+          'ALREADY_DRAFTING',
+          'Claude is already working on this job.',
+        );
+      }
+      drafting.add(row.id);
+      try {
+        const kit = await draftKit(db, claude, row, closing);
+        // Read again: the user may have edited or deleted the row meanwhile.
+        const { requiredSkillsJson } = read(row.id);
+        const updated = db
+          .update(applications)
+          .set({
+            kitJson: JSON.stringify(kit),
+            ...(requiredSkillsJson === '[]' && {
+              requiredSkillsJson: JSON.stringify(kit.required_skills),
+            }),
+          })
+          .where(eq(applications.id, row.id))
+          .returning()
+          .get();
+        return ok(view(updated));
+      } finally {
+        drafting.delete(row.id);
+      }
+    },
+  );
 
   app.post('/applications/:id/decision', async (request) => {
     const { action } = decisionSchema.parse(request.body);

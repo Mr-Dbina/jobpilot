@@ -1,10 +1,10 @@
 import type { AgentStep } from '@jobpilot/shared';
 
-const normalize = (text: string) =>
+export const normalize = (text: string) =>
   text.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Whole words and whole numbers only: "Java" is not in "JavaScript". */
-function appearsIn(pageText: string, value: string) {
+export function appearsIn(pageText: string, value: string) {
   const escaped = normalize(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (!escaped) return false;
   return new RegExp(

@@ -58,9 +58,23 @@ export const PORTAL_POLICY = {
   indeed_ph: { name: 'Indeed PH', automation: 'held' },
   jobstreet: { name: 'JobStreet', automation: 'held' },
   linkedin: { name: 'LinkedIn', automation: 'manual_only' },
+  greenhouse: { name: 'Greenhouse', automation: 'manual_only' },
+  lever: { name: 'Lever', automation: 'manual_only' },
+  ashby: { name: 'Ashby', automation: 'manual_only' },
 } as const;
 
-const portalSchema = z.enum(['kalibrr', 'indeed_ph', 'jobstreet', 'linkedin']);
+/** Public job feeds that JobPilot reads. It never opens their forms. */
+export const jobSources = ['greenhouse', 'lever', 'ashby'] as const;
+export type JobSource = (typeof jobSources)[number];
+
+const portalSchema = z.enum([
+  'kalibrr',
+  'indeed_ph',
+  'jobstreet',
+  'linkedin',
+  ...jobSources,
+]);
+export type Portal = z.infer<typeof portalSchema>;
 
 export const launchSchema = z.strictObject({ portal: portalSchema });
 
@@ -114,6 +128,7 @@ export type RunStep = {
 
 export const applicationStatuses = [
   'found',
+  'preparing',
   'draft',
   'needs_review',
   'applied',
@@ -128,6 +143,7 @@ export type ApplicationStatus = (typeof applicationStatuses)[number];
 /** The other statuses belong to the agent. */
 export const userStatuses = [
   'found',
+  'preparing',
   'applied',
   'interview',
   'offer',
@@ -135,7 +151,8 @@ export const userStatuses = [
   'skipped',
 ] as const satisfies readonly ApplicationStatus[];
 
-const httpUrl = z.url({ protocol: /^https?$/ }).max(2000);
+export const httpUrl = z.url({ protocol: /^https?$/ }).max(2000);
+export const maxDescription = 20_000;
 const shortText = z.string().trim().max(1000);
 
 const applicationFields = z.strictObject({
@@ -151,6 +168,8 @@ const applicationFields = z.strictObject({
   interview_at: z.iso.datetime().nullable(),
   interview_link: httpUrl.nullable(),
   notes: z.string().trim().max(5000),
+  follow_up_on: z.iso.date().nullable(),
+  job_description: z.string().trim().max(maxDescription),
 });
 
 export const updateApplicationSchema = applicationFields
@@ -182,7 +201,7 @@ export const applicationQuerySchema = z.strictObject({
 export type Application = {
   id: string;
   run_id: string | null;
-  portal: z.infer<typeof portalSchema>;
+  portal: Portal;
   external_url: string;
   company: string;
   job_title: string;
@@ -198,6 +217,9 @@ export type Application = {
   interview_link: string | null;
   notes: string;
   applied_at: string | null;
+  follow_up_on: string | null;
+  job_description: string;
+  kit: JobKit | null;
   filled_fields: FilledField[];
   /** "POST https://…", where the approved form is sent. */
   form_target: string | null;
@@ -235,6 +257,107 @@ export const decisionSchema = z.strictObject({
   action: z.enum(['approve_submit', 'skip', 'focus_browser', 'refill']),
 });
 export type Decision = z.infer<typeof decisionSchema>['action'];
+
+/**
+ * The only answer Claude can give about a saved job: how it fits, and texts
+ * for the user to check and copy. Nothing here is ever sent by JobPilot.
+ */
+export const jobKitSchema = z.strictObject({
+  required_skills: z.array(z.string().trim().min(1).max(80)).max(30),
+  fit_score: z.int().min(0).max(100),
+  fit_reason: z.string().trim().max(400),
+  /** Requirements that the profile does not meet. */
+  mismatches: z.array(z.string().trim().min(1).max(300)).max(10),
+  missing_skills: z.array(z.string().trim().min(1).max(80)).max(30),
+  cover_note: z.string().trim().min(1).max(3000),
+  answers: z
+    .array(
+      z.strictObject({
+        question: z.string().trim().min(1).max(300),
+        answer: z.string().trim().min(1).max(1500),
+      }),
+    )
+    .max(6),
+});
+export type JobKit = z.infer<typeof jobKitSchema>;
+
+export const maxWatched = 30;
+export const watchSchema = z.strictObject({
+  source: z.enum(jobSources),
+  slug: z
+    .string()
+    .trim()
+    .regex(
+      /^[a-z0-9][a-z0-9._-]{0,99}$/i,
+      'use the company name from the job board address, such as gitlab',
+    ),
+});
+export type WatchedCompany = z.infer<typeof watchSchema> & {
+  id: number;
+  last_synced_at: string | null;
+  last_error: string | null;
+  job_count: number;
+};
+
+export const jobLevels = ['intern', 'ojt', 'junior'] as const;
+export const jobTopics = [
+  'full-stack',
+  'software',
+  'ai',
+  'react',
+  'typescript',
+  'node',
+] as const;
+export const jobPlaces = [
+  'philippines',
+  'remote',
+  'apac',
+  'worldwide',
+] as const;
+export type JobPlace = (typeof jobPlaces)[number];
+
+/** "a,b" in the address to ['a', 'b'] */
+const listOf = <T extends readonly [string, ...string[]]>(values: T) =>
+  z
+    .string()
+    .default('')
+    .transform((text) => text.split(',').filter(Boolean))
+    .pipe(z.array(z.enum(values)));
+
+export const jobQuerySchema = z.strictObject({
+  keywords: listOf([...jobLevels, ...jobTopics]),
+  places: listOf(jobPlaces),
+  min_score: z.coerce.number().int().min(0).max(100).default(0),
+  page: z.coerce.number().int().min(1).default(1),
+  page_size: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type JobQuery = z.infer<typeof jobQuerySchema>;
+
+export type DiscoveredJob = {
+  id: number;
+  source: JobSource;
+  company: string;
+  title: string;
+  location: string;
+  is_remote: boolean;
+  url: string;
+  description: string;
+  posted_at: string | null;
+  /** Counted by JobPilot, without Claude. */
+  score: number;
+  matched_skills: string[];
+  /** The tracker already has this link. */
+  is_saved: boolean;
+};
+/** total: after the filters. stored: before them. */
+export type JobPage = { items: DiscoveredJob[]; total: number; stored: number };
+
+export type SyncResult = {
+  added: number;
+  updated: number;
+  removed: number;
+  failed: number;
+};
 
 export type ApplicationPage = { items: Application[]; total: number };
 
@@ -309,6 +432,23 @@ export function normalizeJobUrl(link: string) {
   url.searchParams.sort();
   url.pathname = url.pathname.replace(/\/+$/, '') || '/';
   return url.href;
+}
+
+const portalHosts: [RegExp, Portal][] = [
+  [/(^|\.)linkedin\.com$/, 'linkedin'],
+  [/(^|\.)jobstreet\.com(\.ph)?$/, 'jobstreet'],
+  [/(^|\.)indeed\.com$/, 'indeed_ph'],
+  [/(^|\.)kalibrr\.(com|ph)$/, 'kalibrr'],
+  [/(^|\.)greenhouse\.io$/, 'greenhouse'],
+  [/(^|\.)lever\.co$/, 'lever'],
+  [/(^|\.)ashbyhq\.com$/, 'ashby'],
+];
+
+/** Reads the portal from a pasted link. */
+export function portalOf(link: string) {
+  if (!URL.canParse(link)) return undefined;
+  const { hostname } = new URL(link);
+  return portalHosts.find(([host]) => host.test(hostname))?.[1];
 }
 
 /** locked: another program is using the browser profile. */

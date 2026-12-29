@@ -6,8 +6,10 @@ import {
   applications,
   appSettings,
   candidateProfile,
+  discoveredJobs,
   qaSnippets,
   runSteps,
+  watchedCompanies,
 } from './schema.ts';
 import { tempDatabase, tempDataDir } from './test-database.ts';
 
@@ -44,6 +46,8 @@ describe('Drizzle schema matches the SQL', () => {
       applications,
       runSteps,
       appSettings,
+      watchedCompanies,
+      discoveredJobs,
     ].map((table) => [getTableName(table), table] as const),
   )('%s', (name, table) => {
     const db = migrated();
@@ -166,6 +170,7 @@ test.each([
   `${runs} jobs_failed_count = -1`,
   `${apps} portal = 'other'`,
   `${apps} portal = 'linkedin'`,
+  `${apps} portal = 'greenhouse'`,
   `${apps} status = 'done'`,
   `${apps} is_manual = 2`,
   `${step} VALUES ('r', 0, 'click', 'ok')`,

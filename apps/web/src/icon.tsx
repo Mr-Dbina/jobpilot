@@ -7,6 +7,7 @@ const paths = {
   external: 'M6 3H3v10h10v-3M9 3h4v4M13 3 7 9',
   console: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10h3',
   review: 'M3 2h10v12H3zM5.5 8l2 2 3.5-4',
+  search: 'M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9ZM10.5 10.5l3 3',
   table: 'M2 3h12v10H2zM2 6.5h12M6.5 6.5V13',
 };
 export type IconName = keyof typeof paths;
@@ -39,6 +40,7 @@ const statusIcons: Record<string, [IconName, string]> = {
   paused: ['pause', 'text-warning'],
   completed: ['check', 'text-success'],
   failed: ['cross', 'text-danger'],
+  preparing: ['dot', 'text-text'],
   applied: ['check', 'text-text'],
   interview: ['dot', 'text-warning'],
   needs_review: ['warn', 'text-warning'],

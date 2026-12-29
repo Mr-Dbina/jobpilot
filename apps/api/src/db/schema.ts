@@ -75,7 +75,15 @@ export const applications = sqliteTable('applications', {
   id: text('id').primaryKey(),
   runId: text('run_id'),
   portal: text('portal', {
-    enum: ['indeed_ph', 'kalibrr', 'jobstreet', 'linkedin'],
+    enum: [
+      'indeed_ph',
+      'kalibrr',
+      'jobstreet',
+      'linkedin',
+      'greenhouse',
+      'lever',
+      'ashby',
+    ],
   }).notNull(),
   externalUrl: text('external_url').notNull(),
   normalizedUrl: text('normalized_url').notNull(),
@@ -91,6 +99,7 @@ export const applications = sqliteTable('applications', {
   status: text('status', {
     enum: [
       'found',
+      'preparing',
       'draft',
       'needs_review',
       'applied',
@@ -118,6 +127,39 @@ export const applications = sqliteTable('applications', {
   /** Method and address the reviewed form sends to. */
   formTarget: text('form_target'),
   reviewError: text('review_error'),
+  /** Untrusted text, pasted by the user or from a public job feed. */
+  jobDescription: text('job_description').notNull().default(''),
+  /** YYYY-MM-DD */
+  followUpOn: text('follow_up_on'),
+  kitJson: text('kit_json'),
+});
+
+const source = text('source', {
+  enum: ['greenhouse', 'lever', 'ashby'],
+}).notNull();
+
+export const watchedCompanies = sqliteTable('watched_companies', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  source,
+  slug: text('slug').notNull(),
+  lastSyncedAt: text('last_synced_at'),
+  lastError: text('last_error'),
+  createdAt,
+});
+
+export const discoveredJobs = sqliteTable('discovered_jobs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  watchedCompanyId: integer('watched_company_id').notNull(),
+  source,
+  externalId: text('external_id').notNull(),
+  company: text('company').notNull(),
+  title: text('title').notNull(),
+  location: text('location').notNull().default(''),
+  isRemote: integer('is_remote', { mode: 'boolean' }).notNull().default(false),
+  url: text('url').notNull(),
+  description: text('description').notNull().default(''),
+  postedAt: text('posted_at'),
+  createdAt,
 });
 
 export const runSteps = sqliteTable('run_steps', {

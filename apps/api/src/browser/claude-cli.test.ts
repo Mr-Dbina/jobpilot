@@ -29,6 +29,15 @@ test('the CLI gets no tools, no MCP servers and no customizations', () => {
   );
 });
 
+test('a cover note call is isolated in the same way', () => {
+  const args = cliArguments('sonnet', 'kit');
+  expect(args[args.indexOf('--tools') + 1]).toBe('');
+  expect(args).toEqual(
+    expect.arrayContaining(['--strict-mcp-config', '--safe-mode']),
+  );
+  expect(args[args.indexOf('--json-schema') + 1]).toContain('cover_note');
+});
+
 test('reads the answer of an isolated call', () => {
   expect(readAnswer(lines(init, result))).toEqual(result.structured_output);
 });

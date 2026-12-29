@@ -13,6 +13,7 @@ const allMigrations = [
   '0004_run_steps',
   '0005_seed_singletons',
   '0006_review',
+  '0007_real_jobs',
 ];
 
 const version = (db: Db) =>
@@ -42,9 +43,9 @@ test('up, down, up gives the same schema and leaves nothing behind', () => {
 
   expect(migrate(db, dataDir)).toEqual(allMigrations);
   const schema = objects(db);
-  expect(schema).toHaveLength(12); // 6 tables and 6 indexes
+  expect(schema).toHaveLength(15); // 8 tables and 7 indexes
 
-  expect(rollback(db, dataDir, 6)).toEqual(allMigrations.toReversed());
+  expect(rollback(db, dataDir, 7)).toEqual(allMigrations.toReversed());
   expect(objects(db)).toEqual([]);
   expect(version(db)).toBe(0);
 
@@ -61,7 +62,37 @@ test('each down migration undoes exactly its own up migration', () => {
     rollback(db, dataDir);
     counts.push(objects(db).length);
   }
-  expect(counts).toEqual([12, 12, 10, 6, 4, 0]);
+  expect(counts).toEqual([12, 12, 12, 10, 6, 4, 0]);
+});
+
+test('0007 keeps applications and their run steps, both ways', () => {
+  const dataDir = tempDataDir();
+  const db = tempDatabase(dataDir);
+  migrate(db, dataDir);
+  rollback(db, dataDir);
+  db.$client.exec(`
+    INSERT INTO agent_runs (id, goal_prompt, portals_json, max_jobs, max_steps_per_job) VALUES ('r', 'g', '[]', 5, 5);
+    INSERT INTO applications (id, run_id, portal, external_url, normalized_url, company, job_title, status, approval_nonce, form_target)
+      VALUES ('a', 'r', 'kalibrr', 'https://jobs.test/1', 'https://jobs.test/1', 'Mayon', 'Intern', 'needs_review', 'nonce', 'POST https://jobs.test/');
+    INSERT INTO run_steps (run_id, application_id, step_number, action_type) VALUES ('r', 'a', 1, 'fill'), ('r', NULL, 2, 'finish');
+  `);
+  const steps = () => db.$client.prepare('SELECT * FROM run_steps').all();
+  const rows = () => db.$client.prepare('SELECT * FROM applications').all();
+  const before = { steps: steps(), rows: rows() };
+
+  migrate(db, dataDir);
+  expect(steps()).toEqual(before.steps);
+  expect(rows()).toMatchObject(before.rows);
+  expect(db.$client.pragma('foreign_key_check')).toEqual([]);
+  db.$client.exec(`
+    INSERT INTO applications (id, portal, external_url, normalized_url, company, job_title, is_manual)
+      VALUES ('ats', 'lever', 'https://jobs.test/2', 'https://jobs.test/2', 'Mayon', 'Intern', 1)`);
+
+  // The older schema has no place for a job from a public feed.
+  rollback(db, dataDir);
+  expect(steps()).toEqual(before.steps);
+  expect(rows()).toEqual(before.rows);
+  expect(db.$client.pragma('foreign_key_check')).toEqual([]);
 });
 
 test('a second migrate changes nothing and makes no backup', () => {
@@ -98,7 +129,7 @@ test('migrating an existing database first backs up its data', () => {
   const dataDir = tempDataDir();
   const db = tempDatabase(dataDir);
   migrate(db, dataDir);
-  rollback(db, dataDir, 2);
+  rollback(db, dataDir, 3);
   db.$client.exec(
     `INSERT INTO candidate_profile (id, full_name) VALUES (1, 'Before')`,
   );

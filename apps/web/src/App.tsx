@@ -3,6 +3,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { api, checkHealth, messageOf, useOnline } from './api.ts';
 import { Applications } from './Applications.tsx';
 import { Icon, Notice, type IconName } from './icon.tsx';
+import { Jobs } from './Jobs.tsx';
 import { Review } from './Review.tsx';
 import { RunConsole } from './RunConsole.tsx';
 import { needsUser, useNotifications } from './use-notifications.ts';
@@ -11,6 +12,7 @@ import { useRun } from './use-run.ts';
 const pages: { path: string; name: string; icon: IconName }[] = [
   { path: '/', name: 'Run console', icon: 'console' },
   { path: '/review', name: 'Review', icon: 'review' },
+  { path: '/jobs', name: 'Real jobs', icon: 'search' },
   { path: '/applications', name: 'Applications', icon: 'table' },
 ];
 
@@ -88,7 +90,10 @@ export function App() {
       </a>
       <header className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-border bg-surface px-4 py-3 lg:fixed lg:inset-y-0 lg:left-0 lg:w-60 lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-6 lg:border-r lg:border-b-0 lg:py-6">
         <p className="text-base font-semibold lg:px-3">JobPilot PH</p>
-        <nav aria-label="Main" className="-mx-2 flex gap-1 sm:mx-0 lg:flex-col">
+        <nav
+          aria-label="Main"
+          className="-mx-2 flex flex-wrap gap-1 sm:mx-0 lg:flex-col"
+        >
           {pages.map(({ path, name, icon }) => (
             <a
               key={path}
@@ -115,7 +120,7 @@ export function App() {
         tabIndex={-1}
         className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 outline-none lg:px-8 lg:py-8"
       >
-        {status?.test_portal && (
+        {status?.test_portal && pathname !== '/jobs' && (
           <p className="card flex items-start gap-3 px-4 py-3">
             <Icon name="warn" className="mt-0.5 text-warning" />
             <span>
@@ -158,6 +163,7 @@ export function App() {
         {pathname === '/review' && (
           <Review run={run} go={go} onCount={setToReview} />
         )}
+        {pathname === '/jobs' && <Jobs />}
         {pathname === '/applications' && (
           <Applications runId={searchParams.get('run_id')} run={run} go={go} />
         )}
