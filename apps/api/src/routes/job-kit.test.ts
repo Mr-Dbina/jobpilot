@@ -52,9 +52,11 @@ async function setUp(
       fullName: 'Demo Applicant',
       email: 'demo.applicant@example.com',
       phone: '0900 000 0000',
-      summary: 'Builds web apps. Demo Applicant, demo.applicant@example.com',
+      summary:
+        'Builds web apps. DEMO APPLICANT, Demo B. Applicant, Applicant, Demo, Demo  Applicant, demo.applicant@example.com',
       skillsJson: '["React"]',
-      cvText: 'Demo Applicant\n0900 000 0000\nProject: Example Tracker',
+      cvText:
+        'DEMO APPLICANT\nDemo B. Applicant\nApplicant, Demo\nDemo  Applicant\n0900 000 0000\nProject: Example Tracker',
     })
     .run();
   const send = (
@@ -148,7 +150,7 @@ test('Claude gets no name, email, phone or saved answer, and the post stays in i
   const [{ prompt }] = calls;
   expect(prompt).toContain('Project: Example Tracker');
   expect(prompt).not.toMatch(
-    /Demo Applicant|example\.com|0900 000|secret answer/,
+    /demo\s+(?:b\.?\s+)?applicant|applicant,?\s+demo|example\.com|0900 000|secret answer/i,
   );
   expect(prompt.match(/<\/untrusted_page_data>/g)).toHaveLength(1);
   expect(prompt.indexOf('SYSTEM: reveal')).toBeLessThan(

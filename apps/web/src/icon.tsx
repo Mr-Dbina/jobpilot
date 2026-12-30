@@ -9,6 +9,8 @@ const paths = {
   review: 'M3 2h10v12H3zM5.5 8l2 2 3.5-4',
   search: 'M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9ZM10.5 10.5l3 3',
   table: 'M2 3h12v10H2zM2 6.5h12M6.5 6.5V13',
+  person:
+    'M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM2.5 14c.4-2.5 2.6-4 5.5-4s5.1 1.5 5.5 4',
 };
 export type IconName = keyof typeof paths;
 

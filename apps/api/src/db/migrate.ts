@@ -56,6 +56,21 @@ export function backup(
   return file;
 }
 
+export function assertMigrated(db: Db, folder = migrationsDir) {
+  const applied = appliedCount(db);
+  const total = migrationNames(folder).length;
+  if (applied < total) {
+    throw new Error(
+      `Database is at migration ${applied} of ${total}. Run pnpm db:migrate.`,
+    );
+  }
+  if (applied > total) {
+    throw new Error(
+      `Database is at migration ${applied}, but this code knows ${total}. Update JobPilot or restore a backup.`,
+    );
+  }
+}
+
 export function migrate(db: Db, dataDir: string, folder = migrationsDir) {
   const applied = appliedCount(db);
   const pending = migrationNames(folder).slice(applied);

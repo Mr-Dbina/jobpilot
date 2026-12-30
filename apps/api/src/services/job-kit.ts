@@ -11,9 +11,9 @@ type Profile = typeof candidateProfile.$inferSelect;
 
 /** Claude gets no name, email or phone, and none of the saved answers. */
 function buildPrompt(row: Row, profile: Profile) {
-  const secrets = [profile.fullName, profile.email, profile.phone];
+  const secrets = [profile.email, profile.phone];
   const clean = (text: string) =>
-    sanitize(text, secrets).trim() || 'not stated';
+    sanitize(text, secrets, [profile.fullName]).trim() || 'not stated';
   const skills = JSON.parse(profile.skillsJson) as string[];
   return `Applicant profile:
 Location: ${clean(profile.location)}

@@ -13,8 +13,8 @@
 | Product | **JobPilot PH** (Local Browser Job-Finder Agent) |
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
-| Version / Date | `0.3` · `2026-12-28` |
-| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `API-18..22`, `pnpm demo`) built, dark theme only, no CSV export; Phase 4b (`prepare`, `API-23..24`, `SCR-2`) built on the local test portal only; Phase 7 audit done, 0 Critical/High open |
+| Version / Date | `0.4` · `2026-12-30` |
+| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `pnpm demo`) built, dark theme only, no CSV export; Phase 4b (`prepare`, `API-23..24`, `SCR-2`) built on the local test portal only; Real jobs and profile screen (`SCR-7`, `SCR-4`, `API-27..30`, migration 0007) built; Phase 7 audit done, 0 Critical/High open |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 
@@ -46,6 +46,9 @@
 - **Accessibility Snapshot:** Compact Playwright ARIA tree sent to Claude Code instead of raw HTML (~85% fewer tokens; unverified estimate).
 - **Write Gate:** Network rule in the agent's browser context that aborts every non-`GET`/`HEAD`/`OPTIONS` request unless it is allowlisted or covered by an approval nonce.
 - **Search-only Run:** Goal run that returns up to 20 openings with direct links and never opens an application form.
+- **Real Jobs:** Openings read from public Greenhouse, Lever and Ashby job feeds, or pasted by the user. JobPilot tracks and drafts for them; the user applies in their own browser.
+- **Watchlist:** Up to 30 companies, each a `(source, slug)` pair, whose public feed JobPilot syncs.
+- **Job Kit:** Claude's fit score, matched and missing skills, cover note and draft answers for one saved job. The user copies them; JobPilot sends nothing to the employer.
 
 ---
 
@@ -80,6 +83,7 @@
 | US-7 | P0 | Searchable/filterable tracker table; edit status (`Applied → Interview → Offer/Rejected`), interview date/link, notes, manual add (the only path for LinkedIn; the app never fetches the pasted URL). | FR-11 |
 | US-8 | P1 | Export filtered/full tracker as RFC 4180 UTF-8 CSV (formula-injection safe). | FR-12 |
 | US-9 | P0 | `search_only` run returns ≤ 20 deduplicated openings with direct link, salary, deadline, eligibility and required_skills; missing values stay empty; nothing is filled or submitted. | FR-13 |
+| US-10 | P0 | Watch up to 30 companies on Greenhouse, Lever or Ashby; sync their public feeds; filter by role, topic and place; see a Claude-free match score; paste a job manually; draft a fit, cover note and answers with Claude; track the application and follow-up date. The user applies in their own browser. | FR-14 |
 
 **NFRs:** `NFR-1` API < 150ms p95, SSE < 500ms · `NFR-2` `127.0.0.1` only, PDF magic bytes, 5 MB max · `NFR-3` SQLite persist per step, isolated job errors · `NFR-4` 2,000+ apps / 50k steps < 50ms · `NFR-5` WCAG 2.1 AA · `NFR-6` Node 24+, Chromium, 360–1440px · `NFR-7` Local-only `data/` & `browser-profile/` · `NFR-8` TS strict, ESLint/Prettier, Vitest ≥ 75% core.
 
@@ -121,7 +125,7 @@ jobpilot/
 All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health` and `/boot` need no token but keep the `Host`/`Origin` check. Standard envelope: `{ success: true, data, error: null }`.
 | ID | Method | Path | Purpose |
 |---|---|---|---|
-| — | GET | `/health` | Liveness only in Phase 1; SQLite check added in Phase 2 |
+| — | GET | `/health` | SQLite check; the server refuses to start when the database is not at the latest migration (`pnpm db:migrate`) |
 | API-26 | GET | `/boot` | Returns `{ token }` to the SPA; see Token & stream transport below |
 | API-1..2 | GET/PUT | `/profile` | Read / update singleton candidate profile (`US-1`) |
 | API-3..4 | POST/GET | `/profile/cv` | Upload (`%PDF-`, ≤ 5 MB; raw PDF body, URL-encoded name in `X-File-Name`) / stream active CV (`US-1`). Parsing deferred (Doc 5.1) |
@@ -134,7 +138,11 @@ All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health
 | API-18..22 | CRUD | `/applications` (`/:id`) | Filter (incl. `run_id`, `status=found`)/search/paginate, manual add, detail, update interview/status, delete + unlink PNG |
 | API-23 | POST | `/applications/:id/decision` | `{ action: 'approve_submit' | 'skip' | 'focus_browser' | 'refill' }` — mints/consumes `approval_nonce` (`US-5`); `409 FORM_STALE` if the prepared tab is gone, `FORM_CHANGED` or `FORM_TARGET_CHANGED` if it differs from what was reviewed. `refill` fills a lost form again without Claude |
 | API-24 | GET | `/applications/:id/screenshot` | Containment-verified PNG stream, shown through a blob URL |
-| API-25 | GET | `/applications/export.csv` | Formula-safe UTF-8 CSV, downloaded through a blob URL (`US-8`) |
+| API-25 | GET | `/applications/export.csv` | Formula-safe UTF-8 CSV, downloaded through a blob URL (`US-8`). Deferred past January 8; not built |
+| API-27 | GET/POST/DELETE | `/watchlist` (`/:id`) | List, add (`{ source, slug }`) or remove a watched company. At most 30; duplicates give `409 ALREADY_WATCHED` |
+| API-28 | POST | `/jobs/sync` | Fetch every watched feed (one request a second, max 5 syncs a minute). Upserts openings and removes closed ones; returns `{ added, updated, removed, failed }` |
+| API-29 | GET | `/jobs` | Filter stored openings by `keywords`, `places` and `min_score`; page and sort by Claude-free match score, then newest. Marks `is_saved` when the tracker has the link |
+| API-30 | POST | `/applications/:id/kit` | Draft fit, required skills, mismatches, cover note and answers with Claude (max 10 a minute, one at a time per row). Needs a saved job description (`409 NO_DESCRIPTION`); sends nothing to the employer |
 
 **Token & stream transport (`ADR-6`)**
 1. API generates a random 32-byte token per boot and keeps it in memory only.
@@ -224,6 +232,14 @@ Claude returns exactly one action per call. The server re-validates it with the 
 - **CV upload:** if a portal uploads the file as soon as it is selected, `upload_cv` only queues it. The upload runs inside `submit` mode after approval, so no CV leaves the machine unapproved.
 - **Known limit:** a multi-page form that saves to the server between pages stops at the first save. It is parked at `needs_review` as partial and the user finishes it in the browser. Actual Kalibrr write endpoints are **unverified** until Phase 4.
 
+**Real jobs (migration 0007, `API-27..30`).**
+- **Three public feed sources:** Greenhouse (`https://boards-api.greenhouse.io/v1/boards/<slug>/jobs?content=true`), Lever (`https://api.lever.co/v0/postings/<slug>?mode=json`) and Ashby (`https://api.ashbyhq.com/posting-api/job-board/<slug>`). The feed reader makes `GET` requests only to these fixed hosts, checks loopback/private addresses, and never opens an application form.
+- **Stored openings:** a sync replaces the openings of one company with its feed. Openings removed from the feed are deleted from discovery; rows already saved in the tracker stay. All feed text is untrusted plain text; links must be `http` or `https`.
+- **Match score, no Claude call:** up to 60 points for profile skills named in the post, 25 for an early-career title and 15 for the place. Missing data stays empty. A saved job can be created from a feed opening or pasted by the user; pasted job URLs map to Greenhouse, Lever and Ashby as manual-only portals.
+- **Job kit privacy:** the draft prompt gets profile summary, skills, location, target hours and the first 15,000 characters of CV text. Name, email and phone are removed. Name matching ignores case and spacing, allows up to two middle tokens and accepts `Last, First`. Q&A answers are never sent. Claude only returns validated JSON; it never writes or sends an application.
+- **Status `preparing`:** a saved real job can be marked preparing before it is applied to. It is a user status like `found`; the agent never sets it. Real-jobs portals (`greenhouse`, `lever`, `ashby`) and `linkedin` are manual-only and rejected by run start.
+- **Migration 0007:** adds `TBL-7` and `TBL-8`, rebuilds `applications` with the three new portals, `preparing`, `job_description`, `follow_up_on` and `kit_json`. Rolling it back deletes the watchlist and every discovered opening.
+
 ### 3.3 Portal Policy (terms checked 2026-12-28; not legal advice)
 | Portal | v1 automation | Terms finding | Risk |
 |---|---|---|---|
@@ -231,6 +247,9 @@ Claude returns exactly one action per call. The server re-validates it with the 
 | JobStreet | **Held** (`OQ-1`) | Terms reported to forbid robots, screen scraping, scripts and bots without written consent, and to say the site is for individual human use. Read through search results only; the page returned `403` to a direct request, so wording is **unverified** | High, similar to LinkedIn |
 | Indeed PH | **Held** (`OQ-1`). Pre-fill must stay off in all cases | "Use of any automation, scripting, or bots to automate the Indeed Apply process outside of Indeed's official vendors and tooling is prohibited." Verified on ph.indeed.com/legal. No explicit clause on automated search was found, but `robots.txt` disallows job pages (`/viewjob`) | Pre-fill: prohibited. Search: unclear |
 | Kalibrr | **Enabled:** search + pre-fill | No jobseeker automation ban found. The Kalibrr Free section reserves the right to act on "automated extraction, scraping", and general terms forbid copying content without permission. `robots.txt` allows job pages. Verified on kalibrr.com/terms. On 2026-12-28 `/login` showed a Cloudflare challenge in the Playwright browser; other pages not checked | Medium |
+| Greenhouse, Lever, Ashby | **Manual only.** Public job feeds are read with `GET` only; forms are never automated | Public board APIs publish each company's openings for read-only use; no login or write request is made | Low |
+
+- Real jobs are separate from agent automation: the feed reader fetches fixed public JSON endpoints, and the user opens the company's own page to apply. Adding a live portal or a `safeWrites` entry still needs the user's approval.
 
 - One `PORTAL_POLICY` constant in `packages/shared` drives the UI, API validation and `BrowserManager` host allowlist. Held portals still accept manual adds.
 
@@ -240,9 +259,9 @@ Claude returns exactly one action per call. The server re-validates it with the 
 - `SEC-5` Drizzle parameterized SQL only.
 - `SEC-6` React escaping, CSP `frame-ancestors 'none'` on the web server; `default-src 'self'; img-src 'self' blob:` and the CSV formula prefix `'` are not built yet.
 - `SEC-8` Claude CLI isolation (TRD 3.1), fixed action list (TRD 3.2), network write gate + `approval_nonce`, and an `<untrusted_page_data>` delimiter whose closing tag is escaped inside page text. The delimiter alone is not treated as a barrier.
-- `SEC-9` `.gitignore` blocks `data/`, `browser-profile/`, `.env`; strip password inputs/cookies and redact email/phone before Claude; Pino redacts PII.
+- `SEC-9` `.gitignore` blocks `data/`, `browser-profile/`, `.env`; strip password inputs/cookies and redact email/phone before Claude; name redaction ignores case and spacing, allows middle names and reversed order; Pino redacts PII.
 - `SEC-10` `%PDF-` magic bytes, 5 MB max, UUID filenames, `path.resolve` containment check.
-- `SEC-11/12` Rate limits (`60/min` runs, `5/min` uploads), step/job caps, 3-repeat loop break, `pnpm audit --audit-level=high`.
+- `SEC-11/12` Rate limits (`60/min` runs, `5/min` uploads, `5/min` feed syncs, `10/min` job kits), step/job caps, 3-repeat loop break, `pnpm audit --audit-level=high`.
 
 ### 5. Test Plan (`TEST-1..TEST-26`)
 - `TEST-1..2` CV upload/parse + profile/Q&A CRUD (`US-1`)
@@ -268,13 +287,19 @@ Claude returns exactly one action per call. The server re-validates it with the 
 - `TEST-24` `search_only` returns ≤ 20 unique openings with links and submits nothing (`US-9`)
 - `TEST-25` Missing or invented salary/deadline/eligibility/skills are stored empty (`US-9`, `A15`)
 - `TEST-26` Rejected form keeps `needs_review` + error PNG; missing tab gives `409 FORM_STALE` (`FAIL-11`)
+- `TEST-27` Watchlist add/list/remove, duplicate and 30-company limit, sync upsert and closed-opening removal (`API-27`, `API-28`)
+- `TEST-28` Feed parsers accept Greenhouse, Lever and Ashby data; malformed entries and unsafe links are dropped; only fixed hosts are fetched (`US-10`)
+- `TEST-29` Real jobs filters, match score, place rules and `is_saved` work without Claude (`API-29`, `US-10`)
+- `TEST-30` Job kit needs a description, rejects concurrent drafts, redacts name/email/phone variants and keeps only skills the post names (`API-30`, `SEC-9`)
+- `TEST-31` Profile screen edits fields, uploads and views CV, and manages Q&A snippets at 360 px (`SCR-4`)
+- `TEST-32` An outdated database stops startup with the migrate hint instead of serving pages (`B1`)
 
 ### 6. Local Setup & Ops (`DEP-1..DEP-4`)
 ```bash
 pnpm install && cp .env.example .env && pnpm --filter @jobpilot/api exec playwright install chromium
 pnpm --filter @jobpilot/api db:migrate && pnpm build && pnpm start
 ```
-- `DEP-1` `/health` (liveness only until Phase 2 adds DB `SELECT 1`) · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`).
+- `DEP-1` `/health` with SQLite `SELECT 1`; startup checks `PRAGMA user_version` against the migration count and stops with the migrate hint when they differ · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`).
 
 ---
 
@@ -285,10 +310,11 @@ pnpm --filter @jobpilot/api db:migrate && pnpm build && pnpm start
 |---|---|---|---|
 | SCR-1 | Run Console | `/` | Goal prompt + 5 preset chips, mode switch (Search only / Prepare), portal checkboxes (held portals disabled with reason), caps, search results table with direct links, Start/Pause/Stop, live SSE feed, KPI strip |
 | SCR-2 | Review Queue | `/review` | Split master-detail for `needs_review`: full-color PNG viewer, filled fields, **Approve & submit**, Focus browser, Skip |
-| SCR-3 | Applications | `/applications` | Search/filter/sort table, slide-over editor (status, interview date/link, notes, salary, deadline, eligibility, skills), Add manual (incl. LinkedIn), Export CSV |
-| SCR-4 | Profile & CV | `/profile` | PDF dropzone (5 MB), editable parsed fields, Q&A snippet CRUD |
-| SCR-5 | Settings | `/settings` | Persistent Chromium login launcher, default caps, Claude CLI health, Dark/Light toggle |
+| SCR-3 | Applications | `/applications` | Search/filter/sort table, slide-over editor (status, interview date/link, notes, follow-up date, salary, deadline, eligibility, skills), Add manual (incl. LinkedIn), Export CSV (not built) |
+| SCR-4 | Profile & CV | `/profile` | Editable profile fields, CV PDF upload (5 MB) with view link, CV text, Q&A snippet CRUD |
+| SCR-5 | Settings | `/settings` | Persistent Chromium login launcher, default caps, Claude CLI health, Dark/Light toggle (not built; sidebar has 5 screens today) |
 | SCR-6 | 404 / Error | `*` | Friendly fallback to `SCR-1` |
+| SCR-7 | Real jobs | `/jobs` | Watchlist, feed sync, filters, Claude-free match score, paste form, apply link, Job kit (cover note, answers, fit) |
 
 - **Flows:** `FLOW-1` First-time CV & Q&A setup → `FLOW-2` Persistent Chromium manual sign-in → `FLOW-3` Goal run → dedupe → pre-fill + screenshot → `SCR-2` Approve/Skip → `Applied` → `FLOW-4` CAPTCHA/2FA pause + Web Notification + `[ACTION]` title → Resume → `FLOW-5` Tracker edits & CSV export · `FLOW-6` Search-only run → openings list → open link or start a `prepare` run.
 - **Navigation:** Fixed left sidebar (`240px` expanded / `64px` collapsed desktop, `64px` rail tablet, left drawer mobile).
@@ -362,14 +388,14 @@ CREATE TABLE agent_runs (
 CREATE TABLE applications (
   id TEXT PRIMARY KEY,
   run_id TEXT NULL,
-  portal TEXT NOT NULL CHECK (portal IN ('indeed_ph','kalibrr','jobstreet','linkedin')),
+  portal TEXT NOT NULL CHECK (portal IN ('indeed_ph','kalibrr','jobstreet','linkedin','greenhouse','lever','ashby')),
   external_url TEXT NOT NULL, normalized_url TEXT NOT NULL,
   company TEXT NOT NULL, job_title TEXT NOT NULL,
   location TEXT NOT NULL DEFAULT '', work_setup TEXT NOT NULL DEFAULT '',
   salary TEXT NOT NULL DEFAULT '', eligibility TEXT NOT NULL DEFAULT '',
   deadline TEXT NULL, -- YYYY-MM-DD, NULL when not stated
   required_skills_json TEXT NOT NULL DEFAULT '[]', -- API field: required_skills
-  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('found','draft','needs_review','applied','interview','offer','rejected','skipped','failed')),
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('found','preparing','draft','needs_review','applied','interview','offer','rejected','skipped','failed')),
   is_manual INTEGER NOT NULL DEFAULT 0 CHECK (is_manual IN (0, 1)),
   filled_fields_json TEXT NOT NULL DEFAULT '[]',
   review_screenshot_name TEXT NULL,
@@ -378,7 +404,12 @@ CREATE TABLE applications (
   notes TEXT NOT NULL DEFAULT '', applied_at TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  CHECK (portal <> 'linkedin' OR is_manual = 1),
+  form_target TEXT NULL,
+  review_error TEXT NULL,
+  job_description TEXT NOT NULL DEFAULT '', -- untrusted text
+  follow_up_on TEXT NULL, -- YYYY-MM-DD
+  kit_json TEXT NULL, -- API field: kit
+  CHECK (portal NOT IN ('linkedin','greenhouse','lever','ashby') OR is_manual = 1),
   FOREIGN KEY (run_id) REFERENCES agent_runs(id) ON DELETE SET NULL
 );
 
@@ -409,6 +440,31 @@ CREATE TABLE app_settings (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+-- TBL-7: watched_companies (Real jobs)
+CREATE TABLE watched_companies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL CHECK (source IN ('greenhouse','lever','ashby')),
+  slug TEXT NOT NULL CHECK (length(trim(slug)) > 0),
+  last_synced_at TEXT NULL, last_error TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- TBL-8: discovered_jobs (untrusted text from public job feeds)
+CREATE TABLE discovered_jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  watched_company_id INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('greenhouse','lever','ashby')),
+  external_id TEXT NOT NULL,
+  company TEXT NOT NULL, title TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '',
+  is_remote INTEGER NOT NULL DEFAULT 0 CHECK (is_remote IN (0, 1)),
+  url TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  posted_at TEXT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (source, external_id),
+  FOREIGN KEY (watched_company_id) REFERENCES watched_companies(id) ON DELETE CASCADE
+);
+
 -- Indexes (IDX-1..IDX-6)
 CREATE INDEX idx_qa_snippets_profile_id ON qa_snippets(profile_id);
 CREATE UNIQUE INDEX uq_applications_norm_url_active ON applications(normalized_url) WHERE status != 'failed';
@@ -416,9 +472,10 @@ CREATE UNIQUE INDEX uq_agent_runs_single_active ON agent_runs((1)) WHERE status 
 CREATE INDEX idx_applications_status_updated ON applications(status, updated_at DESC);
 CREATE INDEX idx_applications_portal_company_title ON applications(portal, lower(company), lower(job_title));
 CREATE INDEX idx_run_steps_run_id_id ON run_steps(run_id, id ASC);
+CREATE UNIQUE INDEX uq_watched_companies_source_slug ON watched_companies(source, lower(slug));
 ```
-- **Migrations:** `MIG-1` (`TBL-1,2,6,IDX-1`) → `MIG-2` (`TBL-3,IDX-3`) → `MIG-3` (`TBL-5,IDX-2,4,5`) → `MIG-4` (`TBL-4,IDX-6`) → `MIG-5` (`INSERT OR IGNORE` singletons `id=1`). Each paired with `.down.sql`.
-- **Changes to Doc 1:** Replaced draft cerulean hexes with monochrome grayscale (`A11`); added `TBL-6` (`A12`); expanded API to `API-1..26`; added `mode`, `found` and the opening fields (`US-9`). A later run that sees a `found` row refreshes it and moves its `run_id` to that run. The `request_review` action is logged as `needs_review`.
+- **Migrations:** `MIG-1` (`TBL-1,2,6,IDX-1`) → `MIG-2` (`TBL-3,IDX-3`) → `MIG-3` (`TBL-5,IDX-2,4,5`) → `MIG-4` (`TBL-4,IDX-6`) → `MIG-5` (`INSERT OR IGNORE` singletons `id=1`) → `MIG-6` (`applications.form_target`, `review_error`) → `MIG-7` (`TBL-7,8`, rebuilds `applications` for three more portals, `preparing`, `job_description`, `follow_up_on`, `kit_json`, unique `(source, lower(slug))` on watchlist). Each paired with `.down.sql`.
+- **Changes to Doc 1:** Replaced draft cerulean hexes with monochrome grayscale (`A11`); added `TBL-6` (`A12`); expanded API to `API-30`; added `mode`, `found` and the opening fields (`US-9`); added Real jobs (`US-10`), `preparing`, Greenhouse/Lever/Ashby portals and `TBL-7,8`. A later run that sees a `found` row refreshes it and moves its `run_id` to that run. The `request_review` action is logged as `needs_review`.
 
 ---
 

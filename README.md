@@ -104,7 +104,7 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
 - **Sign-in with a pop-up** (Google, Facebook) works only while no form waits for review.
 - **Tested on Windows 11 only.** The check for a browser profile in use does not work on macOS or Linux.
-- **Not built yet:** profile and settings screens, CSV export, light theme, a full content security policy, encryption of `data/`.
+- **Not built yet:** settings screen, CSV export, light theme, a full content security policy, encryption of `data/`.
 
 ## Demo
 
@@ -199,7 +199,7 @@ A filled tab cannot send anything by itself (see [Known limits](#known-limits)).
 - **Fill again** appears when the form was lost because the browser or JobPilot closed.
 - Some portals upload the CV as soon as it is chosen. JobPilot blocks that and flags the job. Apply there yourself.
 
-Until the profile screen exists, set your profile with `PUT /api/v1/profile`, `/qa-snippets` and `/profile/cv`.
+Set your profile, CV and Q&A answers on the **Profile** page. The same data is available through `PUT /api/v1/profile`, `/qa-snippets` and `/profile/cv`.
 
 ### Search runs
 

@@ -11,6 +11,29 @@ test('redacts emails, phone numbers and the given secrets', () => {
   );
 });
 
+test('redacts a name regardless of case, spacing, a middle name or order', () => {
+  const name = 'Demo Applicant';
+  const text = [
+    'Demo Applicant',
+    'DEMO APPLICANT',
+    'Demo   Applicant',
+    'Demo B. Applicant',
+    'Demo B Applicant',
+    'Applicant, Demo',
+    'Applicant, Demo B.',
+    'applicant demo',
+  ].join(' | ');
+  expect(sanitize(text, [], [name])).toBe(
+    Array(8).fill('[removed]').join(' | '),
+  );
+});
+
+test('redacts a saved name that has a middle name', () => {
+  expect(
+    sanitize('Demo B. Applicant and Demo Applicant', [], ['Demo B. Applicant']),
+  ).toBe('[removed] and [removed]');
+});
+
 test('keeps salaries and dates', () => {
   const text = 'PHP 15,000 - 20,000 per month. Apply by 2027-01-15. [ref=e12]';
   expect(sanitize(text)).toBe(text);

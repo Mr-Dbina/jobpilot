@@ -2,11 +2,13 @@ import { buildApp } from './app.ts';
 import { ClaudeCli } from './browser/claude-cli.ts';
 import { loadEnv } from './config/env.ts';
 import { openDatabase } from './db/client.ts';
+import { assertMigrated } from './db/migrate.ts';
 
 try {
   const env = loadEnv(process.env);
   try {
     const db = openDatabase(env.DATA_DIR);
+    assertMigrated(db);
     const claude = new ClaudeCli(env.CLAUDE_CLI_BIN, env.CLAUDE_MODEL);
     const app = buildApp(env, db, undefined, claude);
     // Closes Chromium normally, so it saves sign-ins to the profile.

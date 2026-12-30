@@ -4,6 +4,7 @@ import { api, checkHealth, messageOf, useOnline } from './api.ts';
 import { Applications } from './Applications.tsx';
 import { Icon, Notice, type IconName } from './icon.tsx';
 import { Jobs } from './Jobs.tsx';
+import { Profile } from './Profile.tsx';
 import { Review } from './Review.tsx';
 import { RunConsole } from './RunConsole.tsx';
 import { needsUser, useNotifications } from './use-notifications.ts';
@@ -14,6 +15,7 @@ const pages: { path: string; name: string; icon: IconName }[] = [
   { path: '/review', name: 'Review', icon: 'review' },
   { path: '/jobs', name: 'Real jobs', icon: 'search' },
   { path: '/applications', name: 'Applications', icon: 'table' },
+  { path: '/profile', name: 'Profile', icon: 'person' },
 ];
 
 export function App() {
@@ -167,6 +169,7 @@ export function App() {
         {pathname === '/applications' && (
           <Applications runId={searchParams.get('run_id')} run={run} go={go} />
         )}
+        {pathname === '/profile' && <Profile />}
         {!page && (
           <div>
             <h1 className="text-2xl font-semibold">Page not found</h1>
