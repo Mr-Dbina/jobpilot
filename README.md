@@ -44,7 +44,7 @@ After an update from an older version, run `pnpm db:migrate` first. It saves a b
 | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
 | ![Run console with the live step feed](docs/screenshots/run-console.png) | ![Applications table with status and deadline](docs/screenshots/applications.png) |
 
-A 90-second walkthrough script is in [docs/DEMO.md](docs/DEMO.md).
+A recorded walkthrough with voice-over is in [demo.mp4](demo.mp4). The 90-second script is in [docs/DEMO.md](docs/DEMO.md).
 
 ## Architecture
 
