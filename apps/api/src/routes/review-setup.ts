@@ -168,7 +168,11 @@ export const field = (setup: Setup, label: string) =>
 
 /** The tab that holds the filled form. */
 export async function formTab(setup: Setup) {
-  const pages = (await setup.browser.open()).context().pages();
+  const context = (await setup.browser.open()).context();
+  const pages = (
+    context.browser()?.contexts().flatMap((item) => item.pages()) ??
+    context.pages()
+  );
   const page = pages.find((item) => item.url().endsWith('/apply'))!;
   setup.browser.guardAgent(setup.site.origin);
   return page;

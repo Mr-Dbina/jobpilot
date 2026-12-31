@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { chromium } from 'playwright';
+import { chromium, type BrowserContext } from 'playwright';
 import { onTestFinished } from 'vitest';
 import { buildApp } from './app.ts';
 import { BrowserManager } from './browser/browser-manager.ts';
@@ -33,19 +33,30 @@ export function testBrowser(
   channel?: 'chromium',
 ) {
   const browser = new BrowserManager(profileDir, async (folder, options) => {
+    const routeFake = (context: BrowserContext) =>
+      context.route('**/*', (route) =>
+        origin && new URL(route.request().url()).origin === origin
+          ? route.fallback()
+          : route.fulfill({
+              contentType: 'text/html',
+              body: '<title>Fake</title>',
+            }),
+      );
     const context = await chromium.launchPersistentContext(folder, {
       ...options,
       ...(channel && { channel }),
       headless: true,
     });
-    await context.route('**/*', (route) =>
-      origin && new URL(route.request().url()).origin === origin
-        ? route.fallback()
-        : route.fulfill({
-            contentType: 'text/html',
-            body: '<title>Fake</title>',
-          }),
-    );
+    await routeFake(context);
+    const launched = context.browser();
+    if (launched) {
+      const newContext = launched.newContext.bind(launched);
+      launched.newContext = async (newOptions) => {
+        const child = await newContext(newOptions);
+        await routeFake(child);
+        return child;
+      };
+    }
     return context;
   });
   onTestFinished(() => browser.close());

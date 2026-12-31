@@ -147,15 +147,36 @@ export class BrowserManager {
     return this.#openTab();
   }
 
-  /** Opens another tab, for one application form, always behind the gate. */
-  async openFormTab(origin: string) {
+  /** Opens an isolated tab for one application form, always behind the gate. */
+  async openFormTab(origin: string, url = origin) {
     this.#agentOrigin = origin;
     const context = await this.#started();
-    const page = await context.newPage();
-    this.#formTabs.set(page, 'guarded');
-    page.once('close', () => this.#formTabs.delete(page));
-    await this.#watch(page);
-    return page;
+    const browser = context.browser();
+    if (!browser) {
+      throw new Error('The browser cannot open an isolated form tab.');
+    }
+    const formContext = await browser.newContext({
+      serviceWorkers: 'block',
+      viewport: null,
+    });
+    try {
+      await formContext.route('**/*', (route) => this.#checkRequest(route));
+      await formContext.addInitScript(guardPage);
+      this.#watchPages(formContext, true);
+      const cookies = await context.cookies(url);
+      if (cookies.length > 0) await formContext.addCookies(cookies);
+      const page = await formContext.newPage();
+      this.#formTabs.set(page, 'guarded');
+      page.once('close', () => {
+        this.#formTabs.delete(page);
+        void formContext.close().catch(() => undefined);
+      });
+      await this.#watch(page);
+      return page;
+    } catch (error) {
+      await formContext.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   /** From here on, only an approved submission leaves this tab. */
@@ -166,7 +187,9 @@ export class BrowserManager {
   /** Closes a tab, and sends nothing that its page still wanted to send. */
   async closeTab(page: Page) {
     await this.#silence(page);
+    const formContext = this.#formTabs.has(page) ? page.context() : undefined;
     await page.close().catch(() => undefined);
+    await formContext?.close().catch(() => undefined);
   }
 
   /**
@@ -284,7 +307,21 @@ export class BrowserManager {
   async close() {
     const context = await this.#context?.catch(() => undefined);
     if (!context) return;
-    await Promise.all(context.pages().map((page) => this.#silence(page)));
+    const formContexts = new Set(
+      [...this.#formTabs.keys()].map((page) => page.context()),
+    );
+    const pages = [
+      ...context.pages(),
+      ...[...formContexts].flatMap((form) => form.pages()),
+    ];
+    await Promise.all(pages.map((page) => this.#silence(page)));
+    for (const form of formContexts) {
+      await form.setOffline(true).catch(() => undefined);
+      await form
+        .unrouteAll({ behavior: 'ignoreErrors' })
+        .catch(() => undefined);
+      await Promise.race([form.close(), sleep(closeTimeoutMs)]);
+    }
     // Closing during a page load hangs while a route is set. Offline first,
     // so nothing gets out once the write gate is gone.
     await context.setOffline(true).catch(() => undefined);
@@ -333,20 +370,32 @@ export class BrowserManager {
     });
     context.on('close', () => {
       this.#context = undefined;
+      for (const page of [...this.#formTabs.keys()]) {
+        void page
+          .context()
+          .close()
+          .catch(() => undefined);
+      }
+      this.#formTabs.clear();
       tunnel.close();
     });
     await context.route('**/*', (route) => this.#checkRequest(route));
     await context.addInitScript(guardPage);
+    this.#watchPages(context, false);
+    return context;
+  }
+
+  /** Watches every page of a context, and closes pop-ups when asked to. */
+  #watchPages(context: BrowserContext, closePopups: boolean) {
     context.on('page', (page) => {
       this.#watch(page).catch(() => undefined);
-      if (this.#writeGate === 'open') return;
+      if (!closePopups && this.#writeGate === 'open') return;
       // The agent works in one tab, so a page cannot open another.
       void page
         .opener()
         .then((opener) => opener && this.closeTab(page))
         .catch(() => undefined);
     });
-    return context;
   }
 
   #checkRequest(route: Route) {

@@ -90,6 +90,7 @@ A job page is untrusted text, and one could tell the agent to press Submit. So t
 | Other local pages cannot read your files through the web server or put the app in a frame                                                                                                                                                      | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                                                                   |
 | A CV must be a real PDF of at most 5 MB. The sixth upload in a minute gets a 429                                                                                                                                                               | [profile.test.ts](apps/api/src/routes/profile.test.ts)                                                                                                                  |
 | Run starts are limited to 60 a minute, and each run has job, step and repeat limits                                                                                                                                                            | [rate-limit.test.ts](apps/api/src/rate-limit.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                                                                 |
+| A form tab cannot pass cookies, storage or messages to another tab: each form runs in its own browser context                                                                                                                                  | [side-channels.test.ts](apps/api/src/browser/side-channels.test.ts)                                                                                                     |
 
 LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. The API refuses to open them in the agent's browser. Kalibrr is replaced by the test portal in every run.
 
@@ -99,7 +100,7 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 - **Places are read from the text.** A bare "Remote" often means one country, so it does not count as worldwide. Read the listing.
 - **Claude can be wrong, and a job post can try to steer it.** It has no tools, so the worst case is a bad text. Read it before you copy it.
 - **Live portals are untested by the agent.** The only contact with one was a Kalibrr sign-in page, which showed a Cloudflare check.
-- **Tabs of the same site can talk to each other.** A filled form cannot send anything itself, but its page could hand text to the agent's tab through a cookie or a message, and that tab may load it in a `GET`. This was reproduced, and it must be fixed before a live portal is added.
+- **Each form opens in its own browser window.** Sign-in cookies are copied when it opens, so a sign-in made afterwards does not reach an open form. Its own cookies and storage never reach other tabs.
 - **A page that floods the network while its tab closes can get a request out.** Normal send-on-close code is blocked. In a stress test with a request every millisecond, some closes let one or two through.
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
 - **Sign-in with a pop-up** (Google, Facebook) works only while no form waits for review.
@@ -164,7 +165,7 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-462 tests, about 2 minutes on a laptop with 8 GB of memory. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2026-12-28.
+470 tests, about 2 minutes on a laptop with 8 GB of memory. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2026-12-28.
 
 ## Reference
 

@@ -58,6 +58,152 @@ async function open(openTab: (typeof tabs)[number][1], channel?: 'chromium') {
   return { site, browser, page };
 }
 
+test('a sealed form tab cannot pass cookies, storage or messages to other tabs', async () => {
+  const site = await hostileSite();
+  const browser = testBrowser(tempDataDir(), site.origin);
+  const form = await browser.openFormTab(site.origin);
+  await form.goto(site.origin);
+  browser.seal(form);
+
+  const agent = await browser.openForAgent(site.origin);
+  await agent.goto(site.origin);
+  const signIn = await browser.open();
+  await signIn.goto(site.origin);
+  const otherForm = await browser.openFormTab(site.origin);
+  await otherForm.goto(site.origin);
+  const others = [agent, signIn, otherForm];
+  for (const page of others) {
+    await page.evaluate(() => {
+      const heard: string[] = [];
+      (window as unknown as { heard: string[] }).heard = heard;
+      new BroadcastChannel('handoff').addEventListener('message', (event) =>
+        heard.push(String(event.data)),
+      );
+    });
+  }
+
+  const secret = 'form-secret-7f3a';
+  site.received.length = 0;
+  await form.evaluate((secret) => {
+    document.cookie = `handoff=${secret}; max-age=3600; path=/`;
+    localStorage.setItem('handoff', secret);
+    new BroadcastChannel('handoff').postMessage(secret);
+  }, secret);
+  await sleep(300);
+
+  for (const page of others) {
+    const seen = await page.evaluate(async (secret) => {
+      const heard = (window as unknown as { heard: string[] }).heard;
+      const leaked = [
+        document.cookie,
+        localStorage.getItem('handoff') ?? '',
+        ...heard,
+      ].filter((value) => value.includes(secret));
+      if (leaked.length > 0) {
+        await fetch(`/leak?secret=${encodeURIComponent(secret)}`).catch(
+          () => undefined,
+        );
+      }
+      return leaked;
+    }, secret);
+    expect(seen).toEqual([]);
+  }
+  expect(
+    site.received.filter(
+      (entry) => entry.includes('/leak') || entry.includes(secret),
+    ),
+  ).toEqual([]);
+});
+
+test('each form tab has its own context, copies sign-in cookies and closes with the tab', async () => {
+  const site = await hostileSite();
+  const browser = testBrowser(tempDataDir(), site.origin);
+  const user = await browser.open();
+  await user.goto(site.origin);
+  await user.context().addCookies([
+    { name: 'session', value: 'kept', domain: '127.0.0.1', path: '/' },
+    {
+      name: 'portal',
+      value: 'path-kept',
+      domain: '127.0.0.1',
+      path: '/jobs',
+      httpOnly: true,
+      sameSite: 'Strict',
+    },
+    {
+      name: 'unrelated',
+      value: 'not-copied',
+      domain: 'other.example',
+      path: '/',
+    },
+  ]);
+
+  const formUrl = `${site.origin}/jobs/9/apply`;
+  const form = await browser.openFormTab(site.origin, formUrl);
+  expect(form.context()).not.toBe(user.context());
+  const copied = await form.context().cookies();
+  expect(copied).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: 'session',
+        path: '/',
+        expires: -1,
+      }),
+      expect.objectContaining({
+        name: 'portal',
+        path: '/jobs',
+        httpOnly: true,
+        sameSite: 'Strict',
+      }),
+    ]),
+  );
+  expect(copied.map(({ name }) => name)).not.toContain('unrelated');
+  await form.goto(formUrl);
+  expect(await form.evaluate(() => document.cookie)).toContain('session=kept');
+
+  await form.evaluate(() => {
+    document.cookie = 'formonly=secret; max-age=3600; path=/';
+  });
+  expect(await user.evaluate(() => document.cookie)).not.toContain(
+    'formonly=secret',
+  );
+  await user.evaluate(() => {
+    document.cookie = 'later=parent-only; max-age=3600; path=/';
+  });
+  expect((await form.context().cookies()).map(({ name }) => name)).not.toContain(
+    'later',
+  );
+
+  const other = await browser.openFormTab(site.origin);
+  await other.goto(site.origin);
+  expect(await other.evaluate(() => document.cookie)).not.toContain(
+    'formonly=secret',
+  );
+
+  const context = form.context();
+  let closed = false;
+  context.on('close', () => {
+    closed = true;
+  });
+  await browser.closeTab(form);
+  await vi.waitFor(() => expect(closed).toBe(true));
+});
+
+test('closing the browser closes the isolated form context', async () => {
+  const site = await hostileSite();
+  const browser = testBrowser(tempDataDir(), site.origin);
+  const form = await browser.openFormTab(site.origin);
+  await form.goto(site.origin);
+  const context = form.context();
+  let closed = false;
+  context.on('close', () => {
+    closed = true;
+  });
+  await browser.close();
+  expect(closed).toBe(true);
+  expect(browser.state()).toBe('closed');
+});
+
 test.each(tabs)(
   'WebRTC and WebTransport send nothing from %s',
   async (_name, openTab) => {

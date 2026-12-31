@@ -162,10 +162,11 @@ export class FormReview {
   async open(id: string, jobUrl: string) {
     const adapter = this.#portal(jobUrl);
     await this.release(id);
-    const page = await this.#browser.openFormTab(adapter.origin);
+    const formUrl = adapter.formUrl(jobUrl);
+    const page = await this.#browser.openFormTab(adapter.origin, formUrl);
     page.setDefaultTimeout(10_000);
     this.#tabs.set(id, page);
-    await page.goto(adapter.formUrl(jobUrl), {
+    await page.goto(formUrl, {
       waitUntil: 'load',
       timeout: 15_000,
     });
