@@ -1,4 +1,9 @@
-import type { ApplicationPage, BrowserStatus, Run } from '@jobpilot/shared';
+import type {
+  ApplicationPage,
+  BrowserStatus,
+  Run,
+  Settings,
+} from '@jobpilot/shared';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { api, checkHealth, messageOf, useOnline } from './api.ts';
 import { Applications } from './Applications.tsx';
@@ -7,6 +12,7 @@ import { Jobs } from './Jobs.tsx';
 import { Profile } from './Profile.tsx';
 import { Review } from './Review.tsx';
 import { RunConsole } from './RunConsole.tsx';
+import { Settings as SettingsPage } from './Settings.tsx';
 import { needsUser, useNotifications } from './use-notifications.ts';
 import { useRun } from './use-run.ts';
 
@@ -16,6 +22,7 @@ const pages: { path: string; name: string; icon: IconName }[] = [
   { path: '/jobs', name: 'Real jobs', icon: 'search' },
   { path: '/applications', name: 'Applications', icon: 'table' },
   { path: '/profile', name: 'Profile', icon: 'person' },
+  { path: '/settings', name: 'Settings', icon: 'settings' },
 ];
 
 export function App() {
@@ -29,6 +36,7 @@ export function App() {
   const notifications = useNotifications(run);
   const [toReview, setToReview] = useState(0);
   const [problem, setProblem] = useState('');
+  const [theme, setTheme] = useState<Settings['theme']>('dark');
   const waits = needsUser(run);
   const { pathname, searchParams } = new URL(location, window.location.origin);
   const page = pages.find(({ path }) => path === pathname);
@@ -44,6 +52,18 @@ export function App() {
     const name = page?.name ?? 'Page not found';
     document.title = `${waits ? '[ACTION] ' : ''}${name} · JobPilot PH`;
   }, [page, waits]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (!online) return;
+    api<Settings>('/settings').then(
+      (saved) => setTheme(saved.theme),
+      () => undefined,
+    );
+  }, [online]);
 
   useEffect(() => {
     if (!online) return;
@@ -170,6 +190,9 @@ export function App() {
           <Applications runId={searchParams.get('run_id')} run={run} go={go} />
         )}
         {pathname === '/profile' && <Profile />}
+        {pathname === '/settings' && (
+          <SettingsPage theme={theme} onThemeChange={setTheme} />
+        )}
         {!page && (
           <div>
             <h1 className="text-2xl font-semibold">Page not found</h1>

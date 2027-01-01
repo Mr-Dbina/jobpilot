@@ -26,7 +26,7 @@ Open **Real jobs** in the web app.
 
 **Fit and cover note.** For a saved job with a description, Claude lists the required skills, scores the fit, names mismatches and missing skills, and drafts a cover note and answers. Each has a copy button. This is one Claude call on your account, or two if the first answer is not valid. Check every claim before you use a text.
 
-**Tracker.** Saved, Preparing, Applied, Interview, then Offer or Rejected, with notes and a follow-up date.
+**Tracker.** Saved, Preparing, Applied, Interview, then Offer or Rejected, with notes and a follow-up date. **Export CSV** downloads the current filtered and sorted rows as RFC 4180 UTF-8, with spreadsheet formulas neutralised.
 
 The match score in the list uses no Claude call: up to 60 points for the skills of your profile that the post names, 25 for an early-career title and 15 for the place. Both scores need [your profile](#prepare-runs).
 
@@ -65,7 +65,7 @@ flowchart LR
 
 | Part    | Where             | Role                                                            |
 | ------- | ----------------- | --------------------------------------------------------------- |
-| Web app | `apps/web`        | React 19, Vite, Tailwind v4. Run console, review queue, tracker |
+| Web app | `apps/web`        | React 19, Vite, Tailwind v4. Run console, review queue, tracker, profile, settings |
 | API     | `apps/api`        | Fastify 5 on Node.js 24. Runs, reviews, browser and database    |
 | Shared  | `packages/shared` | Zod schemas and types that both sides use                       |
 | Storage | `data/`           | SQLite with Drizzle, CV and screenshots. Never in Git           |
@@ -87,7 +87,7 @@ A job page is untrusted text, and one could tell the agent to press Submit. So t
 | JobPilot sends its own requests to three job feed hosts only, over HTTPS. Redirects and names that resolve to a private address are refused                                                                                                    | [fetch-json.test.ts](apps/api/src/services/fetch-json.test.ts)                                                                                                          |
 | Job posts are untrusted text. They are shown as text, never as HTML, and only `http` and `https` links are kept                                                                                                                                | [web-jobs.test.ts](apps/api/src/web-jobs.test.ts), [job-feeds.test.ts](apps/api/src/services/job-feeds.test.ts)                                                         |
 | Every API route needs a token that is new at each start, and foreign `Host` and `Origin` values are refused                                                                                                                                    | [guard.test.ts](apps/api/src/guard.test.ts)                                                                                                                             |
-| Other local pages cannot read your files through the web server or put the app in a frame                                                                                                                                                      | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                                                                   |
+| Other local pages cannot read your files through the web server or put the app in a frame. The Vite dev server sends `default-src 'self'`, nonce scripts/styles, same-origin connections, blob images and `frame-ancestors 'none'`            | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                                                                   |
 | A CV must be a real PDF of at most 5 MB. The sixth upload in a minute gets a 429                                                                                                                                                               | [profile.test.ts](apps/api/src/routes/profile.test.ts)                                                                                                                  |
 | Run starts are limited to 60 a minute, and each run has job, step and repeat limits                                                                                                                                                            | [rate-limit.test.ts](apps/api/src/rate-limit.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                                                                 |
 | A form tab cannot pass cookies, storage or messages to another tab: each form runs in its own browser context                                                                                                                                  | [side-channels.test.ts](apps/api/src/browser/side-channels.test.ts)                                                                                                     |
@@ -105,7 +105,7 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
 - **Sign-in with a pop-up** (Google, Facebook) works only while no form waits for review.
 - **Tested on Windows 11 only.** The check for a browser profile in use does not work on macOS or Linux.
-- **Not built yet:** settings screen, CSV export, light theme, a full content security policy, encryption of `data/`.
+- **Not built yet:** encryption of `data/`; serving the built web app from `apps/api` (the CSP is set by the Vite dev server, and `pnpm start` runs the API only).
 
 ## Demo
 
@@ -165,7 +165,7 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-470 tests, about 2 minutes on a laptop with 8 GB of memory. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2026-12-28.
+476 tests, about 2 minutes on a laptop with 8 GB of memory. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
 
 ## Reference
 
@@ -189,6 +189,8 @@ To upload a CV, send the PDF as the request body of `POST /api/v1/profile/cv`, w
 ### Browser
 
 `POST /api/v1/browser/launch` with `{"portal":"kalibrr"}` opens a visible Chromium window. Sign in there yourself. The session stays in `BROWSER_PROFILE_DIR`, and JobPilot never stores a password. Stop the API with Ctrl+C so Chromium can save the session. In dev, the API restarts when its code changes, which closes the browser.
+
+The **Settings** page opens Chromium for Kalibrr, shows browser and Claude CLI health, and saves default run caps, delays, notifications and the light or dark theme.
 
 ### Prepare runs
 
@@ -222,4 +224,4 @@ Each time it starts, the API makes one short Claude call to check that the CLI h
 
 The database is `jobpilot.db` in `DATA_DIR`. Backups go to `backups/` in the same folder. Migrating or rolling back an existing database saves a `pre-migration-*.bak` first and keeps the last 5. `manual-*.bak` files from `pnpm db:backup` are never deleted.
 
-Rolling back deletes the data in the tables it removes. To restore a backup, stop the app, delete `jobpilot.db-wal` and `jobpilot.db-shm`, then copy the backup over `jobpilot.db`.
+Rolling back deletes the data in the tables it removes. To restore a backup, stop the app, delete `jobpilot.db-wal` and `jobpilot.db-shm`, then copy the backup over `jobpilot.db`. Backup and restore were verified on 2027-01-01 in a throwaway `DATA_DIR`: the restored database kept a marker row and passed `integrity_check`.

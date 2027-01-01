@@ -42,7 +42,7 @@ async function request(path: string, init: RequestInit = {}) {
   }
   const type = response.headers.get('content-type') ?? '';
   // The Vite proxy answers in plain text while the API is down.
-  const answered = /json|event-stream|image|pdf/.test(type);
+  const answered = /json|event-stream|image|pdf|csv/.test(type);
   setOnline(answered);
   if (!answered) throw new Error('The API is not answering.');
   return response;

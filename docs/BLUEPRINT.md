@@ -13,8 +13,8 @@
 | Product | **JobPilot PH** (Local Browser Job-Finder Agent) |
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
-| Version / Date | `0.4` · `2026-12-30` |
-| Status | Decisions recorded (Doc 5.4); Phases 1 (Foundation), 2 (Database) and 3 (Local Guard, Profile & Browser) built; Phase 4a (`search_only`) built on the local test portal only, no live Kalibrr adapter yet; Phase 6a (`SCR-1`, `SCR-3`, `pnpm demo`) built, dark theme only, no CSV export; Phase 4b (`prepare`, `API-23..24`, `SCR-2`) built on the local test portal only; Real jobs and profile screen (`SCR-7`, `SCR-4`, `API-27..30`, migration 0007) built; Phase 7 audit done, 0 Critical/High open |
+| Version / Date | `0.5` · `2027-01-01` |
+| Status | v0.1.0-rc built on the local test portal only: `search_only` and `prepare` (`API-23..24`, `SCR-2`), real jobs and profile (`SCR-7`, `SCR-4`, `API-27..30`, migration 0007), tracked applications with CSV export (`API-25`, `SCR-3`), and Settings with light/dark theme (`SCR-5`). CSP headers are set by the Vite dev server; GitHub Actions CI runs typecheck, lint, build and tests; `pnpm db:backup` + restore verified 2027-01-01; `pnpm audit --audit-level=high` found no known vulnerabilities 2027-01-01. Live Kalibrr adapter and run not built. Known close-time flood race remains (see README Known limits) |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 
@@ -104,7 +104,7 @@ Local Modular Monolith bound strictly to `127.0.0.1`. Single Node.js Fastify pro
                                          |-- CLI     --> [Claude Code CLI subprocess]
                                          +-- PW      --> [Playwright Chromium (browser-profile/)]
 ```
-- In dev, Vite proxies `/boot`, `/health` and `/api` to `:3001`; in prod, Fastify serves the SPA. The browser therefore only makes same-origin calls and the API sends no CORS headers.
+- Vite serves the SPA and proxies `/boot`, `/health` and `/api` to `:3001`. `pnpm start` runs the API only; Fastify does not serve the built SPA. The browser therefore only makes same-origin calls and the API sends no CORS headers.
 
 ### 2. Project Structure & Conventions
 ```
@@ -119,7 +119,7 @@ jobpilot/
 └── .env.example            # API_PORT, API_HOST, WEB_ORIGIN, DATA_DIR, BROWSER_PROFILE_DIR, CLAUDE_CLI_BIN, LOG_LEVEL
 ```
 - **Conventions:** `kebab-case.ts` / `PascalCase.tsx` / `snake_case` SQL; `AppError` → `{ success, data, error }`; Pino JSON redacting `cookie`, `x-local-token`, `email`, `phone`; Conventional Commits.
-- **ADRs:** `ADR-1` HITL `approval_nonce` enforced at the network write gate and in `BrowserManager.submitApproved()`, not only in `click()` · `ADR-2` ARIA snapshot instead of raw HTML · `ADR-3` SQLite partial unique index enforces max 1 active run · `ADR-4` Fastify serves built SPA in local prod mode · `ADR-5` Claude CLI is a pure function: snapshot in, one validated JSON action out · `ADR-6` SPA reads the token from `GET /boot`; no native `EventSource`, `<img src>` or download links to `/api`.
+- **ADRs:** `ADR-1` HITL `approval_nonce` enforced at the network write gate and in `BrowserManager.submitApproved()`, not only in `click()` · `ADR-2` ARIA snapshot instead of raw HTML · `ADR-3` SQLite partial unique index enforces max 1 active run · `ADR-4` Vite serves the SPA in dev with security headers; the API does not serve the built SPA, so local web serving beyond Vite is not built · `ADR-5` Claude CLI is a pure function: snapshot in, one validated JSON action out · `ADR-6` SPA reads the token from `GET /boot`; no native `EventSource`, `<img src>` or download links to `/api`.
 
 ### 3. API Endpoint Summary (`http://127.0.0.1:3001`, `/api/v1/*`)
 All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health` and `/boot` need no token but keep the `Host`/`Origin` check. Standard envelope: `{ success: true, data, error: null }`.
@@ -138,7 +138,7 @@ All `/api/v1/*` routes require valid `Host`/`Origin` + `X-Local-Token`. `/health
 | API-18..22 | CRUD | `/applications` (`/:id`) | Filter (incl. `run_id`, `status=found`)/search/paginate, manual add, detail, update interview/status, delete + unlink PNG |
 | API-23 | POST | `/applications/:id/decision` | `{ action: 'approve_submit' | 'skip' | 'focus_browser' | 'refill' }` — mints/consumes `approval_nonce` (`US-5`); `409 FORM_STALE` if the prepared tab is gone, `FORM_CHANGED` or `FORM_TARGET_CHANGED` if it differs from what was reviewed. `refill` fills a lost form again without Claude |
 | API-24 | GET | `/applications/:id/screenshot` | Containment-verified PNG stream, shown through a blob URL |
-| API-25 | GET | `/applications/export.csv` | Formula-safe UTF-8 CSV, downloaded through a blob URL (`US-8`). Deferred past January 8; not built |
+| API-25 | GET | `/applications/export.csv` | Formula-safe RFC 4180 UTF-8 CSV of the filtered/sorted tracker (no paging; never includes `approval_nonce`), downloaded through a blob URL (`US-8`) |
 | API-27 | GET/POST/DELETE | `/watchlist` (`/:id`) | List, add (`{ source, slug }`) or remove a watched company. At most 30; duplicates give `409 ALREADY_WATCHED` |
 | API-28 | POST | `/jobs/sync` | Fetch every watched feed (one request a second, max 5 syncs a minute). Upserts openings and removes closed ones; returns `{ added, updated, removed, failed }` |
 | API-29 | GET | `/jobs` | Filter stored openings by `keywords`, `places` and `min_score`; page and sort by Claude-free match score, then newest. Marks `is_saved` when the tracker has the link |
@@ -258,13 +258,13 @@ Claude returns exactly one action per call. The server re-validates it with the 
 - `SEC-1/3` N/A (single local user, no stored portal passwords).
 - `SEC-2/4/7` Loopback `127.0.0.1` bind, `Host`/`Origin` allowlist, per-boot `X-Local-Token` delivered by `GET /boot` (`API-26`). No cookies are set.
 - `SEC-5` Drizzle parameterized SQL only.
-- `SEC-6` React escaping, CSP `frame-ancestors 'none'` on the web server; `default-src 'self'; img-src 'self' blob:` and the CSV formula prefix `'` are not built yet.
-- `SEC-8` Claude CLI isolation (TRD 3.1), fixed action list (TRD 3.2), network write gate + `approval_nonce`, and an `<untrusted_page_data>` delimiter whose closing tag is escaped inside page text. The delimiter alone is not treated as a barrier.
+- `SEC-6` React escaping; CSP on the Vite dev server: `default-src 'self'; script-src 'self' 'nonce-<per-start>'; style-src 'self' 'nonce-<per-start>'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'` (the API serves no SPA build, so a production static server is not built); CSV export prefixes `= + - @ \t \r` with `'` and quotes per RFC 4180.
+- `SEC-8` Claude CLI isolation (TRD 3.1), fixed action list (TRD 3.2), network write gate + `approval_nonce`, and an `<untrusted_page_data>` delimiter whose closing tag is escaped inside page text. The delimiter alone is not treated as a barrier. Known limit: a page flooding requests during tab close can still release one or two requests; analysis only in v0.1.0-rc.
 - `SEC-9` `.gitignore` blocks `data/`, `browser-profile/`, `.env`; strip password inputs/cookies and redact email/phone before Claude; name redaction ignores case and spacing, allows middle names and reversed order; Pino redacts PII.
 - `SEC-10` `%PDF-` magic bytes, 5 MB max, UUID filenames, `path.resolve` containment check.
 - `SEC-11/12` Rate limits (`60/min` runs, `5/min` uploads, `5/min` feed syncs, `10/min` job kits), step/job caps, 3-repeat loop break, `pnpm audit --audit-level=high`.
 
-### 5. Test Plan (`TEST-1..TEST-26`)
+### 5. Test Plan (`TEST-1..TEST-35`)
 - `TEST-1..2` CV upload/parse + profile/Q&A CRUD (`US-1`)
 - `TEST-3` Chromium launch + `409 PROFILE_LOCKED` (`US-2`)
 - `TEST-4` Reject spoofed non-PDF (`400`) & > 5 MB (`413`) (`SEC-10`)
@@ -294,13 +294,16 @@ Claude returns exactly one action per call. The server re-validates it with the 
 - `TEST-30` Job kit needs a description, rejects concurrent drafts, redacts name/email/phone variants and keeps only skills the post names (`API-30`, `SEC-9`)
 - `TEST-31` Profile screen edits fields, uploads and views CV, and manages Q&A snippets at 360 px (`SCR-4`)
 - `TEST-32` An outdated database stops startup with the migrate hint instead of serving pages (`B1`)
+- `TEST-33` CSV export API applies filters/sort without paging, neutralises formulas, sets UTF-8/nosniff/no-store headers, needs the token and never sends `approval_nonce`; Applications UI downloads it as a blob and revokes the URL (`API-25`, `SCR-3`, `US-8`)
+- `TEST-34` Settings screen edits run defaults, notifications and light/dark theme, persists via `PUT /settings`, survives reload and fits 360 px; health panel shows browser/Claude status and launches Chromium (`SCR-5`, `API-9..12`)
+- `TEST-35` Web server sends the nonce CSP and frame-ancestors headers and serves no file outside the web app (`SEC-6`)
 
 ### 6. Local Setup & Ops (`DEP-1..DEP-4`)
 ```bash
 pnpm install && cp .env.example .env && pnpm --filter @jobpilot/api exec playwright install chromium
 pnpm --filter @jobpilot/api db:migrate && pnpm build && pnpm start
 ```
-- `DEP-1` `/health` with SQLite `SELECT 1`; startup checks `PRAGMA user_version` against the migration count and stops with the migrate hint when they differ · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`).
+- `DEP-1` `/health` with SQLite `SELECT 1`; startup checks `PRAGMA user_version` against the migration count and stops with the migrate hint when they differ · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`); restore procedure verified 2027-01-01 in a throwaway `DATA_DIR` (backup restored marker row and passed `integrity_check`). CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on Node 24 with pnpm 12.
 
 ---
 
@@ -311,9 +314,9 @@ pnpm --filter @jobpilot/api db:migrate && pnpm build && pnpm start
 |---|---|---|---|
 | SCR-1 | Run Console | `/` | Goal prompt + 5 preset chips, mode switch (Search only / Prepare), portal checkboxes (held portals disabled with reason), caps, search results table with direct links, Start/Pause/Stop, live SSE feed, KPI strip |
 | SCR-2 | Review Queue | `/review` | Split master-detail for `needs_review`: full-color PNG viewer, filled fields, **Approve & submit**, Focus browser, Skip |
-| SCR-3 | Applications | `/applications` | Search/filter/sort table, slide-over editor (status, interview date/link, notes, follow-up date, salary, deadline, eligibility, skills), Add manual (incl. LinkedIn), Export CSV (not built) |
+| SCR-3 | Applications | `/applications` | Search/filter/sort table, slide-over editor (status, interview date/link, notes, follow-up date, salary, deadline, eligibility, skills), Add manual (incl. LinkedIn), Export CSV (current filters/sort, blob download) |
 | SCR-4 | Profile & CV | `/profile` | Editable profile fields, CV PDF upload (5 MB) with view link, CV text, Q&A snippet CRUD |
-| SCR-5 | Settings | `/settings` | Persistent Chromium login launcher, default caps, Claude CLI health, Dark/Light toggle (not built; sidebar has 5 screens today) |
+| SCR-5 | Settings | `/settings` | Persistent Chromium login launcher, default run caps/delays, notifications toggle, browser/Claude health, Dark/Light theme toggle persisted via `API-10` (sidebar has 6 screens) |
 | SCR-6 | 404 / Error | `*` | Friendly fallback to `SCR-1` |
 | SCR-7 | Real jobs | `/jobs` | Watchlist, feed sync, filters, Claude-free match score, paste form, apply link, Job kit (cover note, answers, fit) |
 
@@ -493,7 +496,7 @@ CREATE UNIQUE INDEX uq_watched_companies_source_slug ON watched_companies(source
 | 6 | Frontend | `tokens.css`, `CMP-1..9`, `SCR-1..6`, dark/light, responsive | All 6 flows E2E (360/1440px) |
 | 7 | Security Hardening | Audit `SEC-4..12`, CSP, path checks, `pnpm audit` | 0 Critical/High open |
 | 8 | Testing & Polish | All `TEST-1..26`, ≥75% cov, <50ms 2k-row query, cleanup | `NFR-1..8` and all tests pass |
-| 9 | Local Release | CI workflow, `db:backup` + restore, live Kalibrr `search_only` run | Smoke test + 1 approved submit on the fixture portal; a real submit only when the user wants that job |
+| 9 | Local Release | CI workflow, `db:backup` + restore, live Kalibrr `search_only` run | CI and backup/restore verified 2027-01-01; live Kalibrr `search_only` run not done |
 
 **Order and cuts for January 8, 2027 (approved 2026-12-28).** Phase numbers stay; the build order changes to reach a demo early.
 | Step | By | Build | Demo result |
@@ -505,11 +508,11 @@ CREATE UNIQUE INDEX uq_watched_companies_source_slug ON watched_companies(source
 | 5 | Jan 6 | Phase 4b + `SCR-2`: `prepare`, review queue, approve on the fixture portal | Full human-approval demo |
 | 6 | Jan 8 | Phase 7 subset (`TEST-8`, `14..16`, `19..23`), README, recorded demo | Release candidate |
 
-Deferred past January 8: Indeed PH and JobStreet adapters, CSV export, CV auto-parsing, light theme, sidebar collapse and tablet polish, 2,000-row benchmark, backup/restore, CI. Not cuttable: write gate, CLI isolation, token guard, approval flow.
+Built after the 2026-12-28 cut: CSV export (`API-25`, `SCR-3`), Settings screen with light/dark theme (`SCR-5`), nonce CSP and same-origin favicon on the Vite dev server, GitHub Actions CI, and backup/restore verification. Still deferred: Indeed PH and JobStreet adapters, live Kalibrr adapter/run, CV auto-parsing, sidebar collapse and tablet polish, 2,000-row benchmark, production static SPA serving, and the close-time flood race fix. Not cuttable: write gate, CLI isolation, token guard, approval flow.
 
 **Phase 4a note: test the write gate against Kalibrr search first.** The gate blocks every non-`GET`/`HEAD`/`OPTIONS` request, and Kalibrr may load search results with such a request (unverified), which would leave the results empty. **Not done yet:** Phase 4a was built against the test portal only, by user decision. Before writing the live Kalibrr adapter, open a Kalibrr search with the gate on and record what it blocks. Kalibrr `safeWrites` starts empty; every entry (exact host + method + path) needs the user's approval before it is added.
 
-### 2. Failure Register (`FAIL-1..FAIL-15`, mitigations planned; tests not written yet)
+### 2. Failure Register (`FAIL-1..FAIL-15`, mitigations and tests)
 | ID | Sev | Failure | Prevention | Test |
 |---|---|---|---|---|
 | FAIL-1 | **Critical** | Prompt injection clicks Submit | No tools for Claude, fixed action list, write gate + `approval_nonce` (`ADR-1`, `ADR-5`, `SEC-8`) | `TEST-8`, `21`, `22` |

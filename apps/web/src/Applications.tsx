@@ -4,8 +4,8 @@ import {
   type Application,
   type ApplicationPage,
 } from '@jobpilot/shared';
-import { useEffect, useState, type MouseEvent } from 'react';
-import { api, messageOf, useOnline } from './api.ts';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { api, apiFetch, messageOf, read, useOnline } from './api.ts';
 import { ApplicationPanel } from './ApplicationPanel.tsx';
 import {
   formatDate,
@@ -47,10 +47,19 @@ export function Applications({ runId, run, go }: Props) {
   const [reloads, setReloads] = useState(0);
   const [open, setOpen] = useState<Application | 'new'>();
   const [message, setMessage] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const exportUrls = useRef<string[]>([]);
 
   const change = (values: Partial<typeof filters>) =>
     setFilters((current) => ({ ...current, page: 1, ...values }));
   const reload = () => setReloads((count) => count + 1);
+
+  useEffect(
+    () => () => {
+      for (const url of exportUrls.current) URL.revokeObjectURL(url);
+    },
+    [],
+  );
 
   useEffect(() => {
     const timer = setTimeout(
@@ -105,6 +114,39 @@ export function Applications({ runId, run, go }: Props) {
   );
   const pageCount = Math.max(1, Math.ceil((result?.total ?? 0) / pageSize));
 
+  const exportCsv = () => {
+    const exportQuery = new URLSearchParams(
+      Object.entries({
+        q: filters.q,
+        status: filters.status,
+        portal: filters.portal,
+        sort: filters.sort,
+        run_id: runId ?? '',
+      }).filter(([, value]) => value),
+    ).toString();
+    setExporting(true);
+    setError('');
+    apiFetch(
+      `/applications/export.csv${exportQuery ? `?${exportQuery}` : ''}`,
+    )
+      .then(async (response) => {
+        if (!response.ok) await read(response);
+        return response.blob();
+      })
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        exportUrls.current.push(url);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'jobpilot-applications.csv';
+        document.body.append(link);
+        link.click();
+        link.remove();
+      })
+      .catch((cause: unknown) => setError(messageOf(cause)))
+      .finally(() => setExporting(false));
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -116,13 +158,24 @@ export function Applications({ runId, run, go }: Props) {
               `${result.total} ${result.total === 1 ? 'row' : 'rows'}${filtered ? ' match' : ''}`}
           </p>
         </div>
-        <button
-          type="button"
-          className="button button-primary"
-          onClick={() => setOpen('new')}
-        >
-          Add job
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="button"
+            onClick={exportCsv}
+            disabled={exporting}
+          >
+            <Icon name="download" className="hidden sm:block" />
+            {exporting ? 'Exporting…' : 'Export CSV'}
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => setOpen('new')}
+          >
+            Add job
+          </button>
+        </div>
       </div>
 
       <search className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[2fr_1fr_1fr_1fr]">

@@ -11,6 +11,9 @@ const paths = {
   table: 'M2 3h12v10H2zM2 6.5h12M6.5 6.5V13',
   person:
     'M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM2.5 14c.4-2.5 2.6-4 5.5-4s5.1 1.5 5.5 4',
+  download: 'M8 2.5v7M5 6.5l3 3 3-3M3 13h10',
+  settings:
+    'M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM8 2.5v1.5M8 12v1.5M2.5 8H4M12 8h1.5M4.1 4.1l1.1 1.1M10.8 10.8l1.1 1.1M11.9 4.1l-1.1 1.1M5.2 10.8l-1.1 1.1',
 };
 export type IconName = keyof typeof paths;
 

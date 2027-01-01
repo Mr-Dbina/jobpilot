@@ -26,9 +26,13 @@ test('other local pages cannot read the web server or put it in a frame', async 
   });
   expect(response.status).toBe(200);
   expect(response.headers.get('access-control-allow-origin')).toBeNull();
-  expect(response.headers.get('content-security-policy')).toBe(
-    "frame-ancestors 'none'",
-  );
+  const csp = response.headers.get('content-security-policy') ?? '';
+  expect(csp).toMatch(/^default-src 'self'; /);
+  expect(csp).toMatch(/script-src 'self' 'nonce-[^']+'/);
+  expect(csp).toMatch(/style-src 'self' 'nonce-[^']+'/);
+  expect(csp).toContain("img-src 'self' blob:;");
+  expect(csp).toContain("connect-src 'self';");
+  expect(csp).toContain("frame-ancestors 'none'");
 
   const browser = await chromium.launch();
   try {

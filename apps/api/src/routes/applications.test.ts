@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Application, ApplicationPage } from '@jobpilot/shared';
+import { eq } from 'drizzle-orm';
 import { expect, test } from 'vitest';
 import { agentRuns, applications, runSteps } from '../db/schema.ts';
 import { testApp } from '../test-app.ts';
@@ -228,4 +229,91 @@ test('needs the token and never sends the approval nonce', async () => {
   const { host } = setup.headers;
   const response = await setup.app.inject({ url, headers: { host } });
   expect(response.statusCode).toBe(401);
+});
+
+test('exports filtered rows as RFC 4180 UTF-8 CSV', async () => {
+  const setup = await testApp();
+  await add(setup, {
+    job_title: 'A, "quoted"',
+    company: 'Line\nBreak',
+    status: 'applied',
+    salary: '=1+1',
+    notes: 'first\r\nsecond',
+    required_skills: ['React', 'Node'],
+  });
+  await add(setup, { job_title: 'Other', status: 'found' });
+
+  const response = await send(setup, 'GET', '/export.csv?status=applied');
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['content-type']).toBe('text/csv; charset=utf-8');
+  expect(response.headers['content-disposition']).toBe(
+    'attachment; filename="jobpilot-applications.csv"',
+  );
+  expect(response.headers['cache-control']).toBe('no-store');
+  expect(response.headers['x-content-type-options']).toBe('nosniff');
+  expect(response.body).toContain(
+    'id,portal,status,company,job_title,location,work_setup,salary,eligibility,deadline,required_skills,external_url,interview_at,interview_link,notes,applied_at,follow_up_on,is_manual,created_at,updated_at\r\n',
+  );
+  expect(response.body).toContain("'=1+1");
+  expect(response.body).toContain('"A, ""quoted"""');
+  expect(response.body).toContain('"Line\nBreak"');
+  expect(response.body).toContain('"first\r\nsecond"');
+  expect(response.body).toContain('React; Node');
+  expect(response.body).not.toContain('Other');
+  expect(response.body.endsWith('\r\n')).toBe(true);
+});
+
+test('neutralises spreadsheet formulas in every text column', async () => {
+  const setup = await testApp();
+  const row = await add(setup);
+  setup.db
+    .update(applications)
+    .set({
+      company: '=1+1',
+      jobTitle: '+cmd',
+      location: '-2',
+      workSetup: '@SUM(A1)',
+      salary: '\tcmd',
+      eligibility: '\rcmd',
+      notes: 'plain',
+    })
+    .where(eq(applications.id, row.id))
+    .run();
+
+  const response = await send(setup, 'GET', '/export.csv');
+  expect(response.body).toContain("'=1+1");
+  expect(response.body).toContain("'+cmd");
+  expect(response.body).toContain("'-2");
+  expect(response.body).toContain("'@SUM(A1)");
+  expect(response.body).toContain("'\tcmd");
+  expect(response.body).toContain('"\'\rcmd"');
+  expect(response.body).toContain(',plain,');
+});
+
+test('export ignores paging and is guarded by the token', async () => {
+  const setup = await testApp();
+  await add(setup, { job_title: 'B applied', status: 'applied' });
+  await add(setup, { job_title: 'A applied', status: 'applied' });
+  await add(setup, { job_title: 'Found row' });
+  setup.db.update(applications).set({ approvalNonce: 'secret-nonce' }).run();
+
+  const response = await send(
+    setup,
+    'GET',
+    '/export.csv?status=applied&sort=job_title&page=2&page_size=1',
+  );
+  expect(response.statusCode).toBe(200);
+  expect(response.body.indexOf('A applied')).toBeLessThan(
+    response.body.indexOf('B applied'),
+  );
+  expect(response.body).not.toContain('Found row');
+  expect(response.body).not.toContain('secret-nonce');
+  expect(response.body).not.toContain('approval_nonce');
+
+  const { host } = setup.headers;
+  const denied = await setup.app.inject({
+    url: `${url}/export.csv`,
+    headers: { host },
+  });
+  expect(denied.statusCode).toBe(401);
 });

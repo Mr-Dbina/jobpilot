@@ -14,6 +14,7 @@ import {
 import { and, asc, count, desc, eq, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { applicationsCsv } from '../csv.ts';
 import type { Db } from '../db/client.ts';
 import { applications } from '../db/schema.ts';
 import { AppError, ok } from '../errors.ts';
@@ -126,10 +127,9 @@ export function applicationRoutes(
     }
   }
 
-  app.get('/applications', (request) => {
-    const query = applicationQuerySchema.parse(request.query);
+  const whereOf = (query: z.infer<typeof applicationQuerySchema>) => {
     const pattern = `%${query.q.replace(/[\\%_]/g, '\\$&')}%`;
-    const where = and(
+    return and(
       query.q
         ? or(
             ...[
@@ -145,6 +145,11 @@ export function applicationRoutes(
       query.portal ? eq(applications.portal, query.portal) : undefined,
       query.run_id ? eq(applications.runId, query.run_id) : undefined,
     );
+  };
+
+  app.get('/applications', (request) => {
+    const query = applicationQuerySchema.parse(request.query);
+    const where = whereOf(query);
     return ok<ApplicationPage>({
       items: db
         .select()
@@ -161,6 +166,26 @@ export function applicationRoutes(
         .where(where)
         .get()!.total,
     });
+  });
+
+  app.get('/applications/export.csv', (request, reply) => {
+    const query = applicationQuerySchema.parse(request.query);
+    const rows = db
+      .select()
+      .from(applications)
+      .where(whereOf(query))
+      .orderBy(...orders[query.sort], asc(applications.id))
+      .all()
+      .map(view);
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header(
+        'content-disposition',
+        'attachment; filename="jobpilot-applications.csv"',
+      )
+      .header('cache-control', 'no-store')
+      .header('x-content-type-options', 'nosniff')
+      .send(applicationsCsv(rows));
   });
 
   app.post('/applications', (request, reply) => {
