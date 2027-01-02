@@ -5,8 +5,10 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { BrowserState } from '@jobpilot/shared';
@@ -577,13 +579,35 @@ export class BrowserManager {
     writeFileSync(file, JSON.stringify(settings));
   }
 
-  // shortcut: reads the lock file Chromium uses on Windows only, add SingletonLock before running on macOS or Linux
   #isLocked() {
+    if (process.platform !== 'win32') return this.#hasSingletonLock();
     try {
       closeSync(openSync(path.join(this.#profileDir, 'lockfile'), 'r+'));
       return false;
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === 'EBUSY';
+    }
+  }
+
+  /** On macOS and Linux the lock is a link to "<host name>-<process id>". */
+  #hasSingletonLock() {
+    let owner: string;
+    try {
+      owner = readlinkSync(path.join(this.#profileDir, 'SingletonLock'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+    const dash = owner.lastIndexOf('-');
+    const pid = Number(owner.slice(dash + 1));
+    // Another computer's process cannot be checked. Chromium refuses it too.
+    if (owner.slice(0, dash) !== hostname() || !(pid > 0)) return true;
+    try {
+      // Signal 0 only checks. A crash leaves the link, and Chromium replaces it.
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
     }
   }
 }

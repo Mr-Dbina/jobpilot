@@ -104,7 +104,7 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 - **A page that floods the network while its tab closes can get a request out.** Normal send-on-close code is blocked. In a stress test with a request every millisecond, some closes let one or two through.
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
 - **Sign-in with a pop-up** (Google, Facebook) works only while no form waits for review.
-- **Tested on Windows 11 only.** The check for a browser profile in use does not work on macOS or Linux.
+- **Used on Windows 11 only.** The automated tests also run on Linux in CI. macOS is untested.
 - **Not built yet:** encryption of `data/`; serving the built web app from `apps/api` (the CSP is set by the Vite dev server, and `pnpm start` runs the API only).
 
 ## Demo

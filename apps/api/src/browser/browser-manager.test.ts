@@ -1,3 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import { symlinkSync } from 'node:fs';
+import { hostname } from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright';
 import { expect, test, vi } from 'vitest';
 import { tempDataDir } from '../db/test-database.ts';
@@ -61,6 +65,24 @@ test('a profile in use by another browser gives PROFILE_LOCKED', async () => {
   await other.open();
   expect(other.state()).toBe('open');
 });
+
+test.skipIf(process.platform === 'win32')(
+  'a lock left by a crash does not block, a lock from another computer does',
+  async () => {
+    const lock = (owner: string) => {
+      const profileDir = tempDataDir();
+      symlinkSync(owner, path.join(profileDir, 'SingletonLock'));
+      return testBrowser(profileDir);
+    };
+    const { pid } = spawnSync(process.execPath, ['--version']);
+    const crashed = lock(`${hostname()}-${pid}`);
+    expect(crashed.state()).toBe('closed');
+    await crashed.open();
+    expect(crashed.state()).toBe('open');
+
+    expect(lock(`other-${hostname()}-${process.pid}`).state()).toBe('locked');
+  },
+);
 
 test('opening twice, even at the same time, uses one browser', async () => {
   const browser = testBrowser(tempDataDir());
