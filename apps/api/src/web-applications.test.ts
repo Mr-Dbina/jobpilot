@@ -47,11 +47,7 @@ test('exports the filtered applications as a CSV download and revokes the blob U
   expect(csv).not.toContain('Other Co');
 
   await page.getByRole('link', { name: 'Profile' }).click();
-  await page
-    .getByRole('heading', { name: 'Profile', exact: true })
-    .waitFor();
-  expect(
-    await page.evaluate('window.__revoked.length'),
-  ).toBeGreaterThan(0);
+  await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor();
+  expect(await page.evaluate('window.__revoked.length')).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });

@@ -9,9 +9,7 @@ test('edits the profile, uploads a CV and manages Q&A snippets', async () => {
   const { page, db, errors } = await setUp();
   await page.goto(origin);
   await page.getByRole('link', { name: 'Profile' }).click();
-  await page
-    .getByRole('heading', { name: 'Profile', exact: true })
-    .waitFor();
+  await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor();
 
   expect(await page.getByLabel('Full name').inputValue()).toBe(
     'Demo Applicant',
@@ -24,9 +22,7 @@ test('edits the profile, uploads a CV and manages Q&A snippets', async () => {
   await page.getByLabel('Preferred setup').fill('Hybrid');
   await page.getByLabel('Summary').fill('CS student looking for OJT.');
   await page.getByLabel('Skills, one per line').fill('TypeScript\nReact\nSQL');
-  await page
-    .getByLabel('Links, one per line')
-    .fill('https://example.com/me');
+  await page.getByLabel('Links, one per line').fill('https://example.com/me');
   await page.getByLabel('CV text').fill('My CV text');
   await page.getByRole('button', { name: 'Save profile' }).click();
   await seen(page, 'Profile saved.');

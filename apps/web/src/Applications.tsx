@@ -126,9 +126,7 @@ export function Applications({ runId, run, go }: Props) {
     ).toString();
     setExporting(true);
     setError('');
-    apiFetch(
-      `/applications/export.csv${exportQuery ? `?${exportQuery}` : ''}`,
-    )
+    apiFetch(`/applications/export.csv${exportQuery ? `?${exportQuery}` : ''}`)
       .then(async (response) => {
         if (!response.ok) await read(response);
         return response.blob();

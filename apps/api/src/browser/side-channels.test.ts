@@ -170,9 +170,9 @@ test('each form tab has its own context, copies sign-in cookies and closes with 
   await user.evaluate(() => {
     document.cookie = 'later=parent-only; max-age=3600; path=/';
   });
-  expect((await form.context().cookies()).map(({ name }) => name)).not.toContain(
-    'later',
-  );
+  expect(
+    (await form.context().cookies()).map(({ name }) => name),
+  ).not.toContain('later');
 
   const other = await browser.openFormTab(site.origin);
   await other.goto(site.origin);

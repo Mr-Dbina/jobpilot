@@ -244,8 +244,8 @@ function Defaults({
           <span>
             <span className="block font-medium">Notifications</span>
             <span className="block text-xs text-muted">
-              Show a desktop notification when a run waits for you or forms
-              need review.
+              Show a desktop notification when a run waits for you or forms need
+              review.
             </span>
           </span>
         </label>
@@ -273,10 +273,7 @@ function errorNotice(problem: string, loading: string) {
   );
 }
 
-const browserStates: Record<
-  BrowserState,
-  { tone: Tone; text: string }
-> = {
+const browserStates: Record<BrowserState, { tone: Tone; text: string }> = {
   open: { tone: 'success', text: 'Open' },
   closed: { tone: 'muted', text: 'Closed' },
   locked: { tone: 'warning', text: 'In use by another program' },
@@ -458,10 +455,7 @@ function HealthLine({
 }) {
   return (
     <li className="flex items-start gap-2.5">
-      <Icon
-        name={toneIcon[tone]}
-        className={`mt-0.5 ${toneClass[tone]}`}
-      />
+      <Icon name={toneIcon[tone]} className={`mt-0.5 ${toneClass[tone]}`} />
       <div className="min-w-0">
         <p className="wrap-anywhere">
           <span className="font-medium">{name}:</span> {text}

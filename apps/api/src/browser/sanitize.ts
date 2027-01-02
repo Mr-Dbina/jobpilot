@@ -8,9 +8,7 @@ const phone =
 const nameLike = String.raw`[\p{L}][\p{L}.'’-]{0,24}`;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const token = (part: string) =>
-  part.endsWith('.')
-    ? `${escape(part.slice(0, -1))}\\.?`
-    : escape(part);
+  part.endsWith('.') ? `${escape(part.slice(0, -1))}\\.?` : escape(part);
 
 function namePattern(name: string) {
   const tokens = name.trim().split(/\s+/);

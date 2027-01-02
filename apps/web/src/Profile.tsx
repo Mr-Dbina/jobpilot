@@ -374,10 +374,7 @@ function CvLink({ profile }: { profile: Profile }) {
           className="link mt-1 inline-flex items-center gap-1.5"
         >
           View CV
-          <span className="sr-only">
-            {' '}
-            {profile.cv_file_name} (new tab)
-          </span>
+          <span className="sr-only"> {profile.cv_file_name} (new tab)</span>
           <Icon name="external" />
         </a>
       )}

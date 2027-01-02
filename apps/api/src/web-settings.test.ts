@@ -9,15 +9,13 @@ test('edits run defaults and appearance, and keeps the theme across reloads', as
   const { page, db, errors } = await setUp();
   await page.goto(origin);
   await page.getByRole('link', { name: 'Settings' }).click();
-  await page
-    .getByRole('heading', { name: 'Settings', exact: true })
-    .waitFor();
+  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
 
   await page.getByLabel('Default max jobs').waitFor();
   expect(await page.getByLabel('Default max jobs').inputValue()).toBe('10');
-  expect(
-    await page.getByLabel('Default max steps per job').inputValue(),
-  ).toBe('25');
+  expect(await page.getByLabel('Default max steps per job').inputValue()).toBe(
+    '25',
+  );
   expect(await page.getByLabel('Action delay min (ms)').inputValue()).toBe(
     '2000',
   );
@@ -38,9 +36,9 @@ test('edits run defaults and appearance, and keeps the theme across reloads', as
   await page.getByRole('button', { name: 'Save settings' }).click();
   await seen(page, 'Settings saved.');
 
-  expect(
-    await page.evaluate('document.documentElement.dataset.theme'),
-  ).toBe('light');
+  expect(await page.evaluate('document.documentElement.dataset.theme')).toBe(
+    'light',
+  );
   expect(
     await page.evaluate('getComputedStyle(document.body).backgroundColor'),
   ).toBe('rgb(245, 245, 245)');
@@ -62,9 +60,9 @@ test('edits run defaults and appearance, and keeps the theme across reloads', as
     .poll(() => page.evaluate('document.documentElement.dataset.theme'))
     .toBe('light');
   expect(await page.getByLabel('Default max jobs').inputValue()).toBe('7');
-  expect(
-    await page.getByLabel('Default max steps per job').inputValue(),
-  ).toBe('30');
+  expect(await page.getByLabel('Default max steps per job').inputValue()).toBe(
+    '30',
+  );
   expect(await page.getByLabel('Action delay min (ms)').inputValue()).toBe(
     '1500',
   );
@@ -73,9 +71,7 @@ test('edits run defaults and appearance, and keeps the theme across reloads', as
   );
   expect(await page.getByRole('checkbox').isChecked()).toBe(false);
 
-  await page
-    .getByRole('button', { name: 'Open Chromium for Kalibrr' })
-    .click();
+  await page.getByRole('button', { name: 'Open Chromium for Kalibrr' }).click();
   await seen(page, 'Chromium opened.');
   await seen(page, 'Browser window: Open');
   expect(errors).toEqual([]);
@@ -85,9 +81,7 @@ test('fits a width of 360 px', async () => {
   const { page } = await setUp();
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto(`${origin}/settings`);
-  await page
-    .getByRole('heading', { name: 'Settings', exact: true })
-    .waitFor();
+  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
   await page.getByLabel('Default max jobs').waitFor();
   await seen(page, 'Browser and Claude');
   expect(

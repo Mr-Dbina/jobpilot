@@ -63,12 +63,12 @@ flowchart LR
   gate -->|one approved request| portal
 ```
 
-| Part    | Where             | Role                                                            |
-| ------- | ----------------- | --------------------------------------------------------------- |
+| Part    | Where             | Role                                                                               |
+| ------- | ----------------- | ---------------------------------------------------------------------------------- |
 | Web app | `apps/web`        | React 19, Vite, Tailwind v4. Run console, review queue, tracker, profile, settings |
-| API     | `apps/api`        | Fastify 5 on Node.js 24. Runs, reviews, browser and database    |
-| Shared  | `packages/shared` | Zod schemas and types that both sides use                       |
-| Storage | `data/`           | SQLite with Drizzle, CV and screenshots. Never in Git           |
+| API     | `apps/api`        | Fastify 5 on Node.js 24. Runs, reviews, browser and database                       |
+| Shared  | `packages/shared` | Zod schemas and types that both sides use                                          |
+| Storage | `data/`           | SQLite with Drizzle, CV and screenshots. Never in Git                              |
 
 Claude is a function here: page text in, one action out. It holds no browser, no tools and no secrets. The server checks each action against a fixed list, then does the work itself. The full design is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
@@ -87,7 +87,7 @@ A job page is untrusted text, and one could tell the agent to press Submit. So t
 | JobPilot sends its own requests to three job feed hosts only, over HTTPS. Redirects and names that resolve to a private address are refused                                                                                                    | [fetch-json.test.ts](apps/api/src/services/fetch-json.test.ts)                                                                                                          |
 | Job posts are untrusted text. They are shown as text, never as HTML, and only `http` and `https` links are kept                                                                                                                                | [web-jobs.test.ts](apps/api/src/web-jobs.test.ts), [job-feeds.test.ts](apps/api/src/services/job-feeds.test.ts)                                                         |
 | Every API route needs a token that is new at each start, and foreign `Host` and `Origin` values are refused                                                                                                                                    | [guard.test.ts](apps/api/src/guard.test.ts)                                                                                                                             |
-| Other local pages cannot read your files through the web server or put the app in a frame. The Vite dev server sends `default-src 'self'`, nonce scripts/styles, same-origin connections, blob images and `frame-ancestors 'none'`            | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                                                                   |
+| Other local pages cannot read your files through the web server or put the app in a frame. The Vite dev server sends `default-src 'self'`, nonce scripts/styles, same-origin connections, blob images and `frame-ancestors 'none'`             | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                                                                   |
 | A CV must be a real PDF of at most 5 MB. The sixth upload in a minute gets a 429                                                                                                                                                               | [profile.test.ts](apps/api/src/routes/profile.test.ts)                                                                                                                  |
 | Run starts are limited to 60 a minute, and each run has job, step and repeat limits                                                                                                                                                            | [rate-limit.test.ts](apps/api/src/rate-limit.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                                                                 |
 | A form tab cannot pass cookies, storage or messages to another tab: each form runs in its own browser context                                                                                                                                  | [side-channels.test.ts](apps/api/src/browser/side-channels.test.ts)                                                                                                     |
