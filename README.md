@@ -19,7 +19,7 @@ Open **Real jobs** in the web app.
 
 1. Add a company by its name on the job board, such as `gitlab` for `job-boards.greenhouse.io/gitlab`. The watchlist holds up to 30.
 2. Select **Sync jobs**. JobPilot reads one feed a second, keeps one row per opening and removes closed ones.
-3. Filter by level, topic, place and match score. Any chosen level and any chosen topic must match.
+3. Filter by level, topic, place and match score. Any chosen level and any chosen topic must match. Junior includes graduate, apprentice, trainee and early-career titles, unless the title also names a senior role. Software includes back-end, front-end, Python, web and mobile titles.
 4. **Open listing** opens the real page in a new tab. **Save** puts the job in the tracker.
 
 **From JobStreet, Kalibrr, LinkedIn and Indeed.** Paste the link, title, company, location and description under **Add real job**. JobPilot never opens the link.
@@ -99,11 +99,11 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 ### Known limits
 
 - **Job feeds cover some companies only.** You must know which company uses which job board. Many employers in the Philippines use none of the three.
-- **Places are read from the text.** A bare "Remote" often means one country, so it does not count as worldwide. Read the listing.
+- **Places are read from the text.** A bare "Remote" often means one country, so it does not count as worldwide. Cities in the Philippines and large APAC cities are known by name, smaller ones are not. Read the listing.
 - **Claude can be wrong, and a job post can try to steer it.** It has no tools, so the worst case is a bad text. Read it before you copy it.
 - **Live portals are untested by the agent.** The only contact with one was a Kalibrr sign-in page, which showed a Cloudflare check.
 - **Each form opens in its own browser window.** Sign-in cookies are copied when it opens, so a sign-in made afterwards does not reach an open form. Its own cookies and storage never reach other tabs.
-- **Over HTTPS, a form tab that is not filled in yet can still get a write out when you close it yourself.** Chromium releases the requests it holds when a tab dies, before JobPilot hears of the close. Each form tab therefore has its own local proxy, which passes only what the write gate has let through. For plain HTTP that covers every request. HTTPS is encrypted, so there the proxy checks only the host, and an open connection can carry a write. Such a page has none of your saved answers yet, but it has the sign-in cookies. A filled tab has no open connection, except to the portal while an approved application is being sent (at most 35 seconds). Decide how to close this gap before live Kalibrr.
+- **Over HTTPS, a form tab that is not filled in yet can still get a write out when you close it yourself.** Chromium releases the requests it holds when a tab dies, before JobPilot hears of the close. Each form tab therefore has its own local proxy, which passes only what the write gate has let through. For plain HTTP that covers every request. HTTPS is encrypted, so there the proxy checks only the host, and an open connection can carry a write. Such a page has none of your saved answers yet, but it has the sign-in cookies. A filled tab has no open connection, except to the portal while an approved application is being sent (at most 35 seconds). A certificate authority per session could let the proxy read HTTPS, but it is not planned: JobPilot keeps normal TLS between the browser and the site. What protects you instead is that the tab is cut off before the first answer goes in, and that every submission and every `safeWrites` entry needs your approval.
 - **The proxy covers form tabs only.** The agent's search tab and your sign-in tab do not use it, and closing them yourself during a flood is untested.
 - **Tab closes are simulated.** The tests use Playwright's `page.close()`, not a real click on the X. With about one request a millisecond and three closes per case, all 12 flood cases let nothing out over plain HTTP.
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
@@ -169,7 +169,7 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-496 tests, about 3 minutes on a laptop with 8 GB of memory. On Windows 495 pass and one is skipped, which covers the Linux profile lock. On Linux all 496 pass. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
+526 tests, about 3 minutes on a laptop with 8 GB of memory. On Windows 525 pass and one is skipped, which covers the Linux profile lock. On Linux all 526 pass. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
 
 ## Reference
 
