@@ -22,6 +22,7 @@ test('edits run defaults and appearance, and keeps the theme across reloads', as
   expect(await page.getByLabel('Action delay max (ms)').inputValue()).toBe(
     '6000',
   );
+  await seen(page, '1 to 25, for Prepare runs only, which use at most 20.');
   await seen(page, 'Chromium: Installed');
   await seen(page, 'Browser window: Closed');
   await seen(page, 'Claude Code CLI: Ready (2.1.358)');

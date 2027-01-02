@@ -110,6 +110,8 @@ export class BrowserManager {
    * sends nothing at all, not even a GET.
    */
   #formTabs = new Map<Page, 'guarded' | 'sealed'>();
+  /** Tabs that have started to close. Nothing they ask for passes any more. */
+  #closing = new WeakSet<Page>();
   #blockedCalls = new WeakMap<Page, number>();
   #watched = new WeakMap<Page, Promise<void>>();
   #approvals = new Map<string, Approval>();
@@ -169,9 +171,11 @@ export class BrowserManager {
       if (cookies.length > 0) await formContext.addCookies(cookies);
       const page = await formContext.newPage();
       this.#formTabs.set(page, 'guarded');
+      // Only now: a request can still arrive after the page has closed.
+      formContext.once('close', () => this.#formTabs.delete(page));
       page.once('close', () => {
-        this.#formTabs.delete(page);
-        void formContext.close().catch(() => undefined);
+        this.#closing.add(page);
+        void this.#closeFormContext(formContext);
       });
       await this.#watch(page);
       return page;
@@ -188,10 +192,19 @@ export class BrowserManager {
 
   /** Closes a tab, and sends nothing that its page still wanted to send. */
   async closeTab(page: Page) {
-    await this.#silence(page);
+    this.#closing.add(page);
     const formContext = this.#formTabs.has(page) ? page.context() : undefined;
-    await page.close().catch(() => undefined);
-    await formContext?.close().catch(() => undefined);
+    await this.#silence(page);
+    if (formContext) await this.#closeFormContext(formContext);
+    else await page.close().catch(() => undefined);
+  }
+
+  /** Offline first, and never the page alone: that lets its requests go. */
+  async #closeFormContext(formContext: BrowserContext) {
+    await formContext.setOffline(true).catch(() => undefined);
+    await Promise.race([formContext.close(), sleep(closeTimeoutMs)]).catch(
+      () => undefined,
+    );
   }
 
   /**
@@ -214,6 +227,8 @@ export class BrowserManager {
     await Promise.race([stopScripts(), sleep(closeTimeoutMs)]).catch(
       () => undefined,
     );
+    // Unloading lets a waiting request go. A form's context closes at once.
+    if (this.#formTabs.has(page)) return;
     await page
       .goto('about:blank', { timeout: closeTimeoutMs })
       .catch(() => undefined);
@@ -307,6 +322,7 @@ export class BrowserManager {
   }
 
   async close() {
+    for (const page of this.#formTabs.keys()) this.#closing.add(page);
     const context = await this.#context?.catch(() => undefined);
     if (!context) return;
     const formContexts = new Set(
@@ -316,6 +332,7 @@ export class BrowserManager {
       ...context.pages(),
       ...[...formContexts].flatMap((form) => form.pages()),
     ];
+    for (const page of pages) this.#closing.add(page);
     await Promise.all(pages.map((page) => this.#silence(page)));
     for (const form of formContexts) {
       await form.setOffline(true).catch(() => undefined);
@@ -403,7 +420,8 @@ export class BrowserManager {
   #checkRequest(route: Route) {
     const request = route.request();
     const page = pageOf(request);
-    if (this.#isApproved(request, page)) return route.fallback();
+    const isClosing = page !== undefined && this.#closing.has(page);
+    if (!isClosing && this.#isApproved(request, page)) return route.fallback();
     if (!this.#stops(request, page)) return route.fallback();
     if (page && ['fetch', 'xhr'].includes(request.resourceType())) {
       this.#blockedCalls.set(page, this.blockedCalls(page) + 1);
@@ -435,6 +453,7 @@ export class BrowserManager {
   }
 
   #stops(request: Request, page: Page | undefined) {
+    if (page && this.#closing.has(page)) return true;
     const formTab = page && this.#formTabs.get(page);
     if (formTab === 'sealed') return true;
     if (!page) {
@@ -540,7 +559,8 @@ export class BrowserManager {
       }
       const isStopped =
         isChecked &&
-        (formTab === 'sealed' ||
+        (this.#closing.has(page) ||
+          formTab === 'sealed' ||
           !location ||
           blockReason(
             request.method,

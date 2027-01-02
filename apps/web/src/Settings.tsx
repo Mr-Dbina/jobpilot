@@ -145,7 +145,10 @@ function Defaults({
                 }
               />
             </Field>
-            <p className="mt-1 text-xs text-muted">1 to 25</p>
+            <p className="mt-1 text-xs text-muted">
+              1 to 25, for Prepare runs only, which use at most 20. Search only
+              always uses 20, unless you type another number for that run.
+            </p>
           </div>
           <div>
             <Field

@@ -101,7 +101,7 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 - **Claude can be wrong, and a job post can try to steer it.** It has no tools, so the worst case is a bad text. Read it before you copy it.
 - **Live portals are untested by the agent.** The only contact with one was a Kalibrr sign-in page, which showed a Cloudflare check.
 - **Each form opens in its own browser window.** Sign-in cookies are copied when it opens, so a sign-in made afterwards does not reach an open form. Its own cookies and storage never reach other tabs.
-- **A page that floods the network while its tab closes can get a request out.** Normal send-on-close code is blocked. In a stress test with a request every millisecond, some closes let one or two through.
+- **A form page that floods the network can get requests out when you close its tab yourself.** This must be fixed before live Kalibrr. Chromium releases the requests it holds when the tab dies, before JobPilot hears of the close. With about one request a millisecond, 42 to 74 requests got out over three closes, for writes from a form that is not filled in yet and for any request from a filled form. The test closes the tab with Playwright's `page.close()`, not with a real click on the X. Nothing got out when JobPilot closed the tab or the whole browser (8 test cases), or for reads from a form that is not filled in yet. Normal send-on-close code is blocked.
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
 - **Sign-in with a pop-up** (Google, Facebook) works only while no form waits for review.
 - **Used on Windows 11 only.** The automated tests also run on Linux in CI. macOS is untested. On Linux, if another program reuses the process ID of a crashed Chromium, the browser profile looks locked. Close JobPilot and its browser, then delete `SingletonLock` from the `browser-profile` folder.
@@ -165,7 +165,7 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-478 tests, about 2 minutes on a laptop with 8 GB of memory. One covers the Linux profile lock and is skipped on Windows. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
+490 tests, about 3 minutes on a laptop with 8 GB of memory. On Windows 486 pass and 4 are skipped: one covers the Linux profile lock, and three cover the known leak when you close a flooding form tab (see [Known limits](#known-limits)). On Linux 487 pass and those three are skipped. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
 
 ## Reference
 
@@ -190,7 +190,7 @@ To upload a CV, send the PDF as the request body of `POST /api/v1/profile/cv`, w
 
 `POST /api/v1/browser/launch` with `{"portal":"kalibrr"}` opens a visible Chromium window. Sign in there yourself. The session stays in `BROWSER_PROFILE_DIR`, and JobPilot never stores a password. Stop the API with Ctrl+C so Chromium can save the session. In dev, the API restarts when its code changes, which closes the browser.
 
-The **Settings** page opens Chromium for Kalibrr, shows browser and Claude CLI health, and saves default run caps, delays, notifications and the light or dark theme.
+The **Settings** page opens Chromium for Kalibrr, shows browser and Claude CLI health, and saves default run caps, delays, notifications and the light or dark theme. **Default max jobs** takes 1 to 25 and applies to prepare runs only, which use at most 20. Search only uses 20, unless you type another number for that run.
 
 ### Prepare runs
 
