@@ -104,7 +104,7 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 - **A page that floods the network while its tab closes can get a request out.** Normal send-on-close code is blocked. In a stress test with a request every millisecond, some closes let one or two through.
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
 - **Sign-in with a pop-up** (Google, Facebook) works only while no form waits for review.
-- **Used on Windows 11 only.** The automated tests also run on Linux in CI. macOS is untested.
+- **Used on Windows 11 only.** The automated tests also run on Linux in CI. macOS is untested. On Linux, if another program reuses the process ID of a crashed Chromium, the browser profile looks locked. Close JobPilot and its browser, then delete `SingletonLock` from the `browser-profile` folder.
 - **Not built yet:** encryption of `data/`; serving the built web app from `apps/api` (the CSP is set by the Vite dev server, and `pnpm start` runs the API only).
 
 ## Demo
@@ -165,7 +165,7 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-476 tests, about 2 minutes on a laptop with 8 GB of memory. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
+477 tests, about 2 minutes on a laptop with 8 GB of memory. One covers the Linux profile lock and is skipped on Windows. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
 
 ## Reference
 

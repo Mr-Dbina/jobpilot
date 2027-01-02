@@ -13,8 +13,8 @@
 | Product | **JobPilot PH** (Local Browser Job-Finder Agent) |
 | Type | Local Web App + Headed Browser Worker (`127.0.0.1`) |
 | Author / User | Christian Nickhos A. Divina (`nikhosdivina.online` · `github.com/Mr-Dbina`) |
-| Version / Date | `0.5` · `2027-01-01` |
-| Status | v0.1.0-rc built on the local test portal only: `search_only` and `prepare` (`API-23..24`, `SCR-2`), real jobs and profile (`SCR-7`, `SCR-4`, `API-27..30`, migration 0007), tracked applications with CSV export (`API-25`, `SCR-3`), and Settings with light/dark theme (`SCR-5`). CSP headers are set by the Vite dev server; GitHub Actions CI runs typecheck, lint, build and tests; `pnpm db:backup` + restore verified 2027-01-01; `pnpm audit --audit-level=high` found no known vulnerabilities 2027-01-01. Live Kalibrr adapter and run not built. Known close-time flood race remains (see README Known limits) |
+| Version / Date | `0.5` · `2027-01-02` |
+| Status | v0.1.0-rc built on the local test portal only: `search_only` and `prepare` (`API-23..24`, `SCR-2`), real jobs and profile (`SCR-7`, `SCR-4`, `API-27..30`, migration 0007), tracked applications with CSV export (`API-25`, `SCR-3`), and Settings with light/dark theme (`SCR-5`). CSP headers are set by the Vite dev server; GitHub Actions CI runs typecheck, lint, build and tests, green on Ubuntu 2027-01-02 (`DEP-4`); `pnpm db:backup` + restore verified 2027-01-01; `pnpm audit --audit-level=high` found no known vulnerabilities 2027-01-01. Live Kalibrr adapter and run not built. Known close-time flood race remains (see README Known limits) |
 | Stack | Option B: React 19 + Vite + TS + Tailwind v4; Node.js 24 + Fastify 5 + SQLite (WAL) + Drizzle + Playwright; Claude Code CLI |
 | Palette | Monochrome charcoal/silver from `image_88cc13.jpg` (dark-first `#111111`/`#1A1A1A`/`#E5E5E5`; light `#F5F5F5`/`#FFFFFF`/`#262626`) |
 
@@ -266,7 +266,7 @@ Claude returns exactly one action per call. The server re-validates it with the 
 
 ### 5. Test Plan (`TEST-1..TEST-35`)
 - `TEST-1..2` CV upload/parse + profile/Q&A CRUD (`US-1`)
-- `TEST-3` Chromium launch + `409 PROFILE_LOCKED` (`US-2`)
+- `TEST-3` Chromium launch + `409 PROFILE_LOCKED` (`US-2`). The lock is `lockfile` on Windows and the `SingletonLock` link on Linux, where a lock left by a crash is ignored. macOS uses the same link but is untested. Known limit: if another program reuses the process ID of a crashed Chromium, the profile looks locked until `SingletonLock` is deleted.
 - `TEST-4` Reject spoofed non-PDF (`400`) & > 5 MB (`413`) (`SEC-10`)
 - `TEST-5` SSE streaming + stop ≤ 3s (`US-3`)
 - `TEST-6` `normalizeJobUrl()` & dedupe skip (`US-4`, `FAIL-6`)
@@ -303,7 +303,7 @@ Claude returns exactly one action per call. The server re-validates it with the 
 pnpm install && cp .env.example .env && pnpm --filter @jobpilot/api exec playwright install chromium
 pnpm --filter @jobpilot/api db:migrate && pnpm build && pnpm start
 ```
-- `DEP-1` `/health` with SQLite `SELECT 1`; startup checks `PRAGMA user_version` against the migration count and stops with the migrate hint when they differ · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`); restore procedure verified 2027-01-01 in a throwaway `DATA_DIR` (backup restored marker row and passed `integrity_check`). CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on Node 24 with pnpm 12.
+- `DEP-1` `/health` with SQLite `SELECT 1`; startup checks `PRAGMA user_version` against the migration count and stops with the migrate hint when they differ · `DEP-2` Pino rotating log `data/logs/app.log` (7d) · `DEP-3` `responseTimeMs` logged · `DEP-4` Pre-migration `.bak` (keep 5) + `pnpm db:backup` (`VACUUM INTO`); restore procedure verified 2027-01-01 in a throwaway `DATA_DIR` (backup restored marker row and passed `integrity_check`). CI (`.github/workflows/ci.yml`) runs typecheck, lint, build and tests on Node 24 with pnpm 12. Green on Ubuntu 2027-01-02: [run 53274250603](https://github.com/Mr-Dbina/jobpilot/actions/runs/53274250603) on `d3d41f0`, 477 tests in 39 files, 2m 10s.
 
 ---
 
@@ -496,7 +496,7 @@ CREATE UNIQUE INDEX uq_watched_companies_source_slug ON watched_companies(source
 | 6 | Frontend | `tokens.css`, `CMP-1..9`, `SCR-1..6`, dark/light, responsive | All 6 flows E2E (360/1440px) |
 | 7 | Security Hardening | Audit `SEC-4..12`, CSP, path checks, `pnpm audit` | 0 Critical/High open |
 | 8 | Testing & Polish | All `TEST-1..26`, ≥75% cov, <50ms 2k-row query, cleanup | `NFR-1..8` and all tests pass |
-| 9 | Local Release | CI workflow, `db:backup` + restore, live Kalibrr `search_only` run | CI and backup/restore verified 2027-01-01; live Kalibrr `search_only` run not done |
+| 9 | Local Release | CI workflow, `db:backup` + restore, live Kalibrr `search_only` run | Backup/restore verified 2027-01-01; CI green on Ubuntu 2027-01-02 ([run 53274250603](https://github.com/Mr-Dbina/jobpilot/actions/runs/53274250603) on `d3d41f0`, 477 tests in 39 files, 2m 10s); live Kalibrr `search_only` run not done |
 
 **Order and cuts for January 8, 2027 (approved 2026-12-28).** Phase numbers stay; the build order changes to reach a demo early.
 | Step | By | Build | Demo result |
