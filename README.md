@@ -165,7 +165,7 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-477 tests, about 2 minutes on a laptop with 8 GB of memory. One covers the Linux profile lock and is skipped on Windows. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
+478 tests, about 2 minutes on a laptop with 8 GB of memory. One covers the Linux profile lock and is skipped on Windows. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
 
 ## Reference
 

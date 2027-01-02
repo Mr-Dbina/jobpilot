@@ -176,6 +176,7 @@ export function App() {
         {/* Stays in the page, so a typed goal survives a visit elsewhere. */}
         <div hidden={pathname !== '/'}>
           <RunConsole
+            shown={pathname === '/'}
             state={runState}
             status={status}
             notifications={notifications}

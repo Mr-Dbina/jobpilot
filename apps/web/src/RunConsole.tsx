@@ -22,7 +22,6 @@ const modes = {
   search_only: {
     name: 'Search only',
     hint: 'Saves openings with links. Opens no form.',
-    maxJobs: '20',
     maxLabel: 'Max openings',
     placeholder: 'Find 5 software internships',
     presets: [
@@ -36,7 +35,6 @@ const modes = {
   prepare: {
     name: 'Prepare',
     hint: 'Fills in forms from your profile and Q&A. Sends nothing until you approve it.',
-    maxJobs: '10',
     maxLabel: 'Max applications',
     placeholder: 'Prepare 3 junior developer applications',
     presets: [
@@ -49,34 +47,38 @@ const modes = {
 type Mode = keyof typeof modes;
 
 type Props = {
+  /** False while another page covers this one, which stays loaded. */
+  shown: boolean;
   state: RunState;
   status: BrowserStatus | undefined;
   notifications: ReturnType<typeof useNotifications>;
   go: (event: MouseEvent<HTMLAnchorElement>) => void;
 };
 
-export function RunConsole({ state, status, notifications, go }: Props) {
+export function RunConsole({ shown, state, status, notifications, go }: Props) {
   const { run, setRun, steps, connected, error, loadLatest } = state;
   const online = useOnline();
   const [mode, setMode] = useState<Mode>('search_only');
   const [goal, setGoal] = useState('');
-  const [maxJobs, setMaxJobs] = useState('20');
-  const [maxSteps, setMaxSteps] = useState('');
+  const [saved, setSaved] = useState<Settings>();
+  // Undefined until the user types, so a saved default never replaces it.
+  const [typedJobs, setTypedJobs] = useState<string>();
+  const [typedSteps, setTypedSteps] = useState<string>();
   const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState('');
   const active = isActive(run);
   const { presets, hint, maxLabel, placeholder } = modes[mode];
+  // The same defaults as the API: the saved one is for applications only, and
+  // a run takes at most 20.
+  const defaultJobs =
+    mode === 'search_only' ? 20 : saved && Math.min(saved.default_max_jobs, 20);
+  const maxJobs = typedJobs ?? String(defaultJobs ?? '');
+  const maxSteps = typedSteps ?? String(saved?.default_max_steps_per_job ?? '');
 
   useEffect(() => {
-    if (!online) return;
-    api<Settings>('/settings').then(
-      (settings) =>
-        setMaxSteps(
-          (typed) => typed || String(settings.default_max_steps_per_job),
-        ),
-      () => undefined,
-    );
-  }, [online]);
+    if (!online || !shown) return;
+    api<Settings>('/settings').then(setSaved, () => undefined);
+  }, [online, shown]);
 
   async function send(name: string, work: () => Promise<Run>) {
     setBusy(name);
@@ -98,7 +100,7 @@ export function RunConsole({ state, status, notifications, go }: Props) {
       goal_prompt: goal,
       mode,
       portals: ['kalibrr'],
-      max_jobs: Number(maxJobs),
+      ...(maxJobs && { max_jobs: Number(maxJobs) }),
       ...(maxSteps && { max_steps_per_job: Number(maxSteps) }),
     };
     void send('start', () => api<Run>('/runs', { method: 'POST', json }));
@@ -178,10 +180,7 @@ export function RunConsole({ state, status, notifications, go }: Props) {
                     name="mode"
                     className="sr-only"
                     checked={mode === key}
-                    onChange={() => {
-                      setMode(key);
-                      setMaxJobs(modes[key].maxJobs);
-                    }}
+                    onChange={() => setMode(key)}
                   />
                   {modes[key].name}
                 </label>
@@ -229,11 +228,10 @@ export function RunConsole({ state, status, notifications, go }: Props) {
                 id="max-jobs"
                 className="field"
                 type="number"
-                required
                 min={1}
                 max={20}
                 value={maxJobs}
-                onChange={(event) => setMaxJobs(event.target.value)}
+                onChange={(event) => setTypedJobs(event.target.value)}
               />
               <p className="mt-1 text-xs text-muted">1 to 20</p>
             </div>
@@ -248,7 +246,7 @@ export function RunConsole({ state, status, notifications, go }: Props) {
                 min={5}
                 max={50}
                 value={maxSteps}
-                onChange={(event) => setMaxSteps(event.target.value)}
+                onChange={(event) => setTypedSteps(event.target.value)}
               />
               <p className="mt-1 text-xs text-muted">5 to 50</p>
             </div>
