@@ -60,7 +60,8 @@ flowchart LR
   run --> browser[Visible Chromium]
   browser --> gate{Write gate}
   gate -->|reads| portal[Job site]
-  gate -->|one approved request| portal
+  gate -->|form tabs| proxy[Own proxy<br/>for each form tab]
+  proxy -->|reads, then one<br/>approved request| portal
 ```
 
 | Part    | Where             | Role                                                                               |
@@ -90,6 +91,7 @@ A job page is untrusted text, and one could tell the agent to press Submit. So t
 | Other local pages cannot read your files through the web server or put the app in a frame. The Vite dev server sends `default-src 'self'`, nonce scripts/styles, same-origin connections, blob images and `frame-ancestors 'none'`             | [web-server.test.ts](apps/api/src/web-server.test.ts)                                                                                                                   |
 | A CV must be a real PDF of at most 5 MB. The sixth upload in a minute gets a 429                                                                                                                                                               | [profile.test.ts](apps/api/src/routes/profile.test.ts)                                                                                                                  |
 | Run starts are limited to 60 a minute, and each run has job, step and repeat limits                                                                                                                                                            | [rate-limit.test.ts](apps/api/src/rate-limit.test.ts), [runs.test.ts](apps/api/src/routes/runs.test.ts)                                                                 |
+| A form tab reaches the network only through its own local proxy. Plain HTTP requests need a pass from the write gate, and filling in the form cuts every open connection                                                                       | [form-proxy.test.ts](apps/api/src/browser/form-proxy.test.ts), [side-channels.test.ts](apps/api/src/browser/side-channels.test.ts)                                      |
 | A form tab cannot pass cookies, storage or messages to another tab: each form runs in its own browser context                                                                                                                                  | [side-channels.test.ts](apps/api/src/browser/side-channels.test.ts)                                                                                                     |
 
 LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. The API refuses to open them in the agent's browser. Kalibrr is replaced by the test portal in every run.
@@ -101,7 +103,9 @@ LinkedIn, Indeed, JobStreet, Greenhouse, Lever and Ashby are never automated. Th
 - **Claude can be wrong, and a job post can try to steer it.** It has no tools, so the worst case is a bad text. Read it before you copy it.
 - **Live portals are untested by the agent.** The only contact with one was a Kalibrr sign-in page, which showed a Cloudflare check.
 - **Each form opens in its own browser window.** Sign-in cookies are copied when it opens, so a sign-in made afterwards does not reach an open form. Its own cookies and storage never reach other tabs.
-- **A form page that floods the network can get requests out when you close its tab yourself.** This must be fixed before live Kalibrr. Chromium releases the requests it holds when the tab dies, before JobPilot hears of the close. With about one request a millisecond, 42 to 74 requests got out over three closes, for writes from a form that is not filled in yet and for any request from a filled form. The test closes the tab with Playwright's `page.close()`, not with a real click on the X. Nothing got out when JobPilot closed the tab or the whole browser (8 test cases), or for reads from a form that is not filled in yet. Normal send-on-close code is blocked.
+- **Over HTTPS, a form tab that is not filled in yet can still get a write out when you close it yourself.** Chromium releases the requests it holds when a tab dies, before JobPilot hears of the close. Each form tab therefore has its own local proxy, which passes only what the write gate has let through. For plain HTTP that covers every request. HTTPS is encrypted, so there the proxy checks only the host, and an open connection can carry a write. Such a page has none of your saved answers yet, but it has the sign-in cookies. A filled tab has no open connection, except to the portal while an approved application is being sent (at most 35 seconds). Decide how to close this gap before live Kalibrr.
+- **The proxy covers form tabs only.** The agent's search tab and your sign-in tab do not use it, and closing them yourself during a flood is untested.
+- **Tab closes are simulated.** The tests use Playwright's `page.close()`, not a real click on the X. With about one request a millisecond and three closes per case, all 12 flood cases let nothing out over plain HTTP.
 - **Not verified:** Chromium's own error reports (Reporting API and Network Error Logging), which need an HTTPS test site. Names that resolve to a private address are not checked either.
 - **Sign-in with a pop-up** (Google, Facebook) works only while no form waits for review.
 - **Used on Windows 11 only.** The automated tests also run on Linux in CI. macOS is untested. On Linux, if another program reuses the process ID of a crashed Chromium, the browser profile looks locked. Close JobPilot and its browser, then delete `SingletonLock` from the `browser-profile` folder.
@@ -165,7 +169,7 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm build && pnpm test
 ```
 
-490 tests, about 3 minutes on a laptop with 8 GB of memory. On Windows 486 pass and 4 are skipped: one covers the Linux profile lock, and three cover the known leak when you close a flooding form tab (see [Known limits](#known-limits)). On Linux 487 pass and those three are skipped. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
+496 tests, about 3 minutes on a laptop with 8 GB of memory. On Windows 495 pass and one is skipped, which covers the Linux profile lock. On Linux all 496 pass. They start real Chromium windows without a screen, a local test portal and a hostile test site. Claude is replaced by a script, so tests use no account. `pnpm audit --audit-level=high` found no known vulnerabilities on 2027-01-01. GitHub Actions runs the same checks on pushes and pull requests to `main` (`.github/workflows/ci.yml`).
 
 ## Reference
 

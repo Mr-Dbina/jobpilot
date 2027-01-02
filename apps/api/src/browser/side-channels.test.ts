@@ -397,36 +397,75 @@ test.each([
   ['GET', 'sealed', 'JobPilot closes the browser', withBrowser],
   ['POST', 'sealed', 'JobPilot closes the browser', withBrowser],
   ['GET', 'guarded', 'the user closes it', byUser],
+  ['POST', 'guarded', 'the user closes it', byUser],
+  ['GET', 'sealed', 'the user closes it', byUser],
+  ['POST', 'sealed', 'the user closes it', byUser],
 ] as const)(
   'no %s of a flooding %s form tab gets out once %s',
   (method, kind, _name, close) => expectNoEscape(close, kind, method),
   120_000,
 );
 
-// Known leak: 42 to 74 requests over three simulated page.close() calls.
-// Chromium releases the requests it holds for the gate when the tab dies, before
-// JobPilot hears of the close. Fix before live Kalibrr, e.g. with a proxy that
-// JobPilot owns.
-test.skip(
-  'no POST of a flooding guarded form tab gets out once the user closes it',
-  () => expectNoEscape(byUser, 'guarded', 'POST'),
-  120_000,
-);
+test('no HTTPS connection of a flooding sealed form tab starts once the user closes it', async () => {
+  const { page } = await open(tabs[2][1]);
+  const { seen, tcpPort } = await listeners();
+  await page.evaluate((port) => {
+    setInterval(() => {
+      for (const method of ['GET', 'POST']) {
+        const link = `https://127.0.0.1:${port}/flood`;
+        void fetch(link, { method, mode: 'no-cors', keepalive: true }).catch(
+          () => undefined,
+        );
+      }
+    }, 1);
+  }, tcpPort);
+  await sleep(300);
+  await page.close();
+  await sleep(500);
+  expect(seen.tcp).toBe(0);
+});
 
-// Known leak: 42 to 74 requests over three simulated page.close() calls. Same
-// cause: Chromium releases held requests when the tab dies. Fix before live
-// Kalibrr, e.g. with a proxy that JobPilot owns.
-test.skip(
-  'no GET of a flooding sealed form tab gets out once the user closes it',
-  () => expectNoEscape(byUser, 'sealed', 'GET'),
-  120_000,
-);
+test('no WebSocket leaves a form tab, even to a host with an open tunnel', async () => {
+  const { seen, tcpPort } = await listeners();
+  const origin = `https://127.0.0.1:${tcpPort}`;
+  // The test answers this page itself, but the gate has allowed the host.
+  const page = await testBrowser(tempDataDir()).openFormTab(origin);
+  await page.goto(origin);
+  await page.evaluate(async (port) => {
+    const script = (scheme: string) =>
+      `new WebSocket('${scheme}://127.0.0.1:${port}/leak')`;
+    new Worker(URL.createObjectURL(new Blob([script('wss')])));
+    await new Promise((resolve) => {
+      new WebSocket(`wss://127.0.0.1:${port}/leak`).onclose = resolve;
+    });
+  }, tcpPort);
+  await sleep(500);
+  expect(seen.tcp).toBe(0);
+});
 
-// Known leak: 42 to 74 requests over three simulated page.close() calls. Same
-// cause: Chromium releases held requests when the tab dies. Fix before live
-// Kalibrr, e.g. with a proxy that JobPilot owns.
-test.skip(
-  'no POST of a flooding sealed form tab gets out once the user closes it',
-  () => expectNoEscape(byUser, 'sealed', 'POST'),
-  120_000,
-);
+test('no proxy of a form tab is left once its tab or the browser closes', async () => {
+  const site = await hostileSite();
+  const browser = testBrowser(tempDataDir(), site.origin);
+  await browser.open();
+  const servers = () =>
+    process.getActiveResourcesInfo().filter((name) => name === 'TCPServerWrap')
+      .length;
+  const before = servers();
+  const openForm = async () => {
+    const page = await browser.openFormTab(site.origin);
+    await page.goto(site.origin);
+    return page;
+  };
+  for (const close of [byJobPilot, byUser]) {
+    const page = await openForm();
+    expect(servers()).toBe(before + 1);
+    await close(browser, page);
+    await vi.waitFor(() => expect(servers()).toBe(before));
+  }
+  await openForm();
+  await openForm();
+  expect(servers()).toBe(before + 2);
+  await browser.close();
+  // The browser's own HTTPS tunnel goes too.
+  await vi.waitFor(() => expect(servers()).toBe(before - 1));
+});

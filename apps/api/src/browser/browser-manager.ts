@@ -20,6 +20,11 @@ import {
   type Route,
 } from 'playwright';
 import { AppError } from '../errors.ts';
+import {
+  splitContextProxies,
+  startFormProxy,
+  type FormProxy,
+} from './form-proxy.ts';
 import { startHttpsTunnel } from './https-tunnel.ts';
 import { blockReason } from './write-gate.ts';
 
@@ -33,11 +38,14 @@ const drainMs = 500;
 const sendTimeoutMs = 5000;
 const answerTimeoutMs = 30_000;
 
+/** Nothing listens here. WebSockets are sent to it. */
+const deadProxy = 'socks5://127.0.0.1:9';
+
 // These send requests that never pass through request routing.
 const chromiumArgs = (tunnelPort: number) => [
   // WebSockets alone use the "socks" entry, which leads nowhere. Playwright's
   // own hook misses the ones a worker opens. The tunnel stops WebTransport.
-  `--proxy-server=http=direct://;https=http://127.0.0.1:${tunnelPort};socks=socks5://127.0.0.1:9`,
+  `--proxy-server=http=direct://;https=http://127.0.0.1:${tunnelPort};socks=${deadProxy}`,
   '--proxy-bypass-list=<-loopback>',
   '--disable-blink-features=SharedWorker,FetchLaterAPI,FedCm',
 ];
@@ -110,6 +118,8 @@ export class BrowserManager {
    * sends nothing at all, not even a GET.
    */
   #formTabs = new Map<Page, 'guarded' | 'sealed'>();
+  /** Each form tab's own way to the network. */
+  #proxies = new WeakMap<Page, FormProxy>();
   /** Tabs that have started to close. Nothing they ask for passes any more. */
   #closing = new WeakSet<Page>();
   #blockedCalls = new WeakMap<Page, number>();
@@ -159,10 +169,18 @@ export class BrowserManager {
     if (!browser) {
       throw new Error('The browser cannot open an isolated form tab.');
     }
-    const formContext = await browser.newContext({
-      serviceWorkers: 'block',
-      viewport: null,
-    });
+    const proxy = await startFormProxy();
+    const formContext = await browser
+      .newContext({
+        serviceWorkers: 'block',
+        viewport: null,
+        proxy: { server: `http://127.0.0.1:${proxy.port}` },
+      })
+      .catch((error: unknown) => {
+        proxy.close();
+        throw error;
+      });
+    formContext.once('close', proxy.close);
     try {
       await formContext.route('**/*', (route) => this.#checkRequest(route));
       await formContext.addInitScript(guardPage);
@@ -171,10 +189,11 @@ export class BrowserManager {
       if (cookies.length > 0) await formContext.addCookies(cookies);
       const page = await formContext.newPage();
       this.#formTabs.set(page, 'guarded');
+      this.#proxies.set(page, proxy);
       // Only now: a request can still arrive after the page has closed.
       formContext.once('close', () => this.#formTabs.delete(page));
       page.once('close', () => {
-        this.#closing.add(page);
+        this.#startClosing(page);
         void this.#closeFormContext(formContext);
       });
       await this.#watch(page);
@@ -188,11 +207,18 @@ export class BrowserManager {
   /** From here on, only an approved submission leaves this tab. */
   seal(page: Page) {
     this.#formTabs.set(page, 'sealed');
+    this.#proxies.get(page)?.cut();
+  }
+
+  /** From here on, nothing that the tab asks for passes. */
+  #startClosing(page: Page) {
+    this.#closing.add(page);
+    this.#proxies.get(page)?.cut();
   }
 
   /** Closes a tab, and sends nothing that its page still wanted to send. */
   async closeTab(page: Page) {
-    this.#closing.add(page);
+    this.#startClosing(page);
     const formContext = this.#formTabs.has(page) ? page.context() : undefined;
     await this.#silence(page);
     if (formContext) await this.#closeFormContext(formContext);
@@ -297,6 +323,10 @@ export class BrowserManager {
       ]);
     } finally {
       this.#submission = undefined;
+      // Over HTTPS the approval opened a tunnel. A sealed tab keeps none.
+      if (this.#formTabs.get(approval.page) === 'sealed') {
+        this.#proxies.get(approval.page)?.cut();
+      }
     }
   }
 
@@ -322,7 +352,7 @@ export class BrowserManager {
   }
 
   async close() {
-    for (const page of this.#formTabs.keys()) this.#closing.add(page);
+    for (const page of this.#formTabs.keys()) this.#startClosing(page);
     const context = await this.#context?.catch(() => undefined);
     if (!context) return;
     const formContexts = new Set(
@@ -332,7 +362,7 @@ export class BrowserManager {
       ...context.pages(),
       ...[...formContexts].flatMap((form) => form.pages()),
     ];
-    for (const page of pages) this.#closing.add(page);
+    for (const page of pages) this.#startClosing(page);
     await Promise.all(pages.map((page) => this.#silence(page)));
     for (const form of formContexts) {
       await form.setOffline(true).catch(() => undefined);
@@ -398,6 +428,8 @@ export class BrowserManager {
       this.#formTabs.clear();
       tunnel.close();
     });
+    const browser = context.browser();
+    if (browser) splitContextProxies(browser, deadProxy);
     await context.route('**/*', (route) => this.#checkRequest(route));
     await context.addInitScript(guardPage);
     this.#watchPages(context, false);
@@ -421,8 +453,13 @@ export class BrowserManager {
     const request = route.request();
     const page = pageOf(request);
     const isClosing = page !== undefined && this.#closing.has(page);
-    if (!isClosing && this.#isApproved(request, page)) return route.fallback();
-    if (!this.#stops(request, page)) return route.fallback();
+    if (
+      (!isClosing && this.#isApproved(request, page)) ||
+      !this.#stops(request, page)
+    ) {
+      if (page) this.#proxies.get(page)?.allow(request.method(), request.url());
+      return route.fallback();
+    }
     if (page && ['fetch', 'xhr'].includes(request.resourceType())) {
       this.#blockedCalls.set(page, this.blockedCalls(page) + 1);
     }
@@ -568,7 +605,11 @@ export class BrowserManager {
             event.resourceType === 'Document',
             this.#agentOrigin,
           ) !== undefined);
-      if (!isStopped) return void pass();
+      if (!isStopped) {
+        // The next hop is not routed, so the proxy hears of it here.
+        if (location) this.#proxies.get(page)?.allow(request.method, location);
+        return void pass();
+      }
       void fail('BlockedByClient');
       this.onBlocked?.('redirected GET', location ?? request.url);
     });
